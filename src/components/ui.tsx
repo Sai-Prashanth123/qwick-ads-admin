@@ -78,11 +78,11 @@ export function Plays({ c }: { c: Campaign }) {
 }
 
 export function VideoThumb({ url, controls }: { url: string; controls?: boolean }) {
-  const [bad, setBad] = useState(false), started = useRef(false);
-  useEffect(() => { setBad(false); started.current = false; }, [url]);
-  if (!url || bad) return <div className={controls ? "thumb large" : "thumb"}><Film aria-hidden /><span className={controls ? "" : "sr"}>This video cannot be played</span></div>;
-  return <video className={controls ? "thumb large" : "thumb"} src={`${url}#t=1`} preload="metadata" muted={!controls} playsInline controls={controls}
-    tabIndex={controls ? 0 : -1} aria-hidden={!controls || undefined} onError={() => setBad(true)}
+  const [fails, setFails] = useState(0), started = useRef(false), retry = useRef(0);
+  useEffect(() => { setFails(0); started.current = false; return () => clearTimeout(retry.current); }, [url]);
+  if (!url || fails > 1) return <div className={controls ? "thumb large" : "thumb"}><Film aria-hidden /><span className={controls ? "" : "sr"}>This video cannot be played</span></div>;
+  return <video key={fails} className={controls ? "thumb large" : "thumb"} src={`${url}#t=1`} preload="metadata" muted={!controls} playsInline controls={controls}
+    tabIndex={controls ? 0 : -1} aria-hidden={!controls || undefined} onError={() => { retry.current = window.setTimeout(() => setFails((n) => n + 1), 500); }} // a clip that fails once gets a second try
     onPlay={(e) => { if (!started.current) { started.current = true; e.currentTarget.currentTime = 0; } }} />; // shows a frame from 1s, plays from the start
 }
 

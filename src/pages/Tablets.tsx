@@ -1,4 +1,4 @@
-import { Download, MapPin, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
+import { Download, MapPin, ShieldCheck, ShieldOff, TabletSmartphone, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Dialog, Empty, Menu, paged, Pick, SearchBox, sortBy, Th, useFilters, type MenuItem } from "../components/ui";
@@ -34,11 +34,12 @@ export function Tablets() {
       } },
     ];
   };
+  const most = Math.max(1, ...data.tablets.map((t) => playsToday(t)));
   const active = data.tablets.filter((t) => playsToday(t) > 0).length;
   return <>
     <div className="page-head"><div><h1>Tablets</h1><p className="muted">{active} of {data.tablets.length} active today, {plural(sumPlays(data.tablets), "play")}</p></div>
       <button className="btn" disabled={!rows.length} onClick={() => download(`tablets-${dateKey()}.csv`, toCsv([["Tablet", "Areas", "Role", "Plays today", "Last played"], ...rows.map((t) => [t.id, areasOf(t.id, data.areas).map((a) => a.name).join("; "), isAdminTablet(t) ? "Admin" : "User", playsToday(t), t.lastViewDate])]), "text/csv")}><Download />Export CSV</button></div>
-    <div className="filters"><SearchBox label="Search tablets" value={f.get("q")} onChange={(v) => f.set({ q: v })} />
+    <div className="panel flush"><div className="filters"><SearchBox label="Search tablets" value={f.get("q")} onChange={(v) => f.set({ q: v })} />
       <Pick label="Activity" value={activity} onChange={(v) => f.set({ activity: v })} options={[["", "Any activity"], ["active", "Active today"], ["idle", "No plays today"]]} />
       <Pick label="Area" value={area} onChange={(v) => f.set({ area: v })} options={[["", "Any area"], ["none", "Not in an area"], ...data.areas.map((a) => [a.id, a.name] as [string, string])]} />
       <Pick label="Role" value={role} onChange={(v) => f.set({ role: v })} options={[["", "Any role"], ["admin", "Admins"], ["user", "Users"]]} /></div>
@@ -48,10 +49,10 @@ export function Tablets() {
     : <table className="cards"><thead><tr><th className="chk"><input type="checkbox" aria-label="Select this page" checked={whole} onChange={() => setChosen(whole ? chosen.filter((id) => !page.some((t) => t.id === id)) : [...new Set([...chosen, ...page.map((t) => t.id)])])} /></th>
         <Th id="id" f={f} or="id">Tablet</Th><Th id="area" f={f} or="id">Areas</Th><Th id="role" f={f} or="id">Role</Th><th>Activity</th><Th id="plays" f={f} or="id" num>Plays today</Th><Th id="last" f={f} or="id">Last played</Th><th className="act"><span className="sr">Actions</span></th></tr></thead>
       <tbody>{page.map((t) => <tr key={t.id} className="has-chk"><td className="chk"><input type="checkbox" aria-label={`Select ${t.id}`} checked={picked.includes(t.id)} onChange={() => setChosen((x) => (x.includes(t.id) ? x.filter((i) => i !== t.id) : [...x, t.id]))} /></td>
-        <td className="main name-cell"><button className="link" onClick={() => f.set({ open: t.id, page: f.get("page") })}>{t.id}</button></td>
-        <td data-l="Areas">{areasOf(t.id, data.areas).map((a) => a.name).join(", ") || <span className="muted">Not in an area</span>}</td><td data-l="Role">{isAdminTablet(t) ? "Admin" : "User"}</td><td data-l="Activity"><Activity t={t} /></td><td data-l="Plays today" className="num">{fmt(playsToday(t))}</td><td data-l="Last played">{lastPlayed(t)}</td>
+        <td className="main name-cell"><button className="link with-tile" onClick={() => f.set({ open: t.id, page: f.get("page") })}><span className="tile"><TabletSmartphone /></span>{t.id}</button></td>
+        <td data-l="Areas">{areasOf(t.id, data.areas).map((a) => a.name).join(", ") || <span className="muted">Not in an area</span>}</td><td data-l="Role">{isAdminTablet(t) ? "Admin" : "User"}</td><td data-l="Activity"><Activity t={t} /></td><td data-l="Plays today" className="num"><span className="meter"><span className="rail" aria-hidden><i style={{ width: `${(playsToday(t) / most) * 100}%` }} /></span>{fmt(playsToday(t))}</span></td><td data-l="Last played">{lastPlayed(t)}</td>
         <td className="act"><Menu label={`Actions for ${t.id}`} items={items(t)} /></td></tr>)}</tbody></table>}
-    {pager}
+    {pager}</div>
     {open && <TabletSheet t={open} onClose={close} actions={<Menu label="Actions" items={items(open)} trigger={<span className="btn">Manage tablet</span>} />} />}
     {adding && <AddToArea ids={picked} onClose={(done) => { setAdding(false); if (done) setChosen([]); }} />}
   </>;

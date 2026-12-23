@@ -24,7 +24,7 @@ export function Campaigns() {
   return <>
     <div className="page-head"><h1>Campaigns</h1><button className="btn btn-primary" onClick={() => setAdding(true)}><Plus />New campaign</button></div>
     <div className="tabs" role="group" aria-label="Status">{["", ...STATUSES].map((s) => <button key={s} aria-pressed={status === s} onClick={() => f.set({ status: s })}>{s || "All"}<span>{s ? base.filter((c) => statusOf(c, now) === s).length : base.length}</span></button>)}</div>
-    <div className="filters">
+    <div className={view === "grid" ? "" : "panel flush"}><div className="filters">
       <SearchBox label="Search campaigns" value={f.get("q")} onChange={(v) => f.set({ q: v })} />
       <Pick label="Area" value={area} onChange={(v) => f.set({ area: v })} options={[["", "Any area"], ...data.areas.map((a) => [a.id, a.name] as [string, string])]} />
       {only && <button className="btn" onClick={() => f.set({ only: "" })}>{only === "ending" ? "Ending within 48 hours" : "Reaching no tablets"}: show all</button>}
@@ -36,7 +36,7 @@ export function Campaigns() {
     {!rows.length ? (filtered
       ? <Empty title="No campaigns match" action={<button className="btn" onClick={f.clear}>Clear filters</button>}>Try another status, area or name.</Empty>
       : <Empty title="No campaigns yet" action={<button className="btn btn-primary" onClick={() => setAdding(true)}>Create a campaign</button>}>Add a video, choose where it plays and set how long it runs.</Empty>)
-    : view === "grid" ? <div className="cgrid">{page.map((c) => <article key={c.id}>
+    : view === "grid" ? <div className="cgrid">{page.map((c) => <article className="panel" key={c.id}>
         <VideoThumb url={c.videoUrl} />
         <div className="line"><h3><Link to={`/campaigns/${encodeURIComponent(c.id)}`}>{c.name}</Link></h3><Menu label={`Actions for ${c.name}`} items={act.items(c)} /></div>
         <div className="line"><CampaignStatus c={c} now={now} /><span className="muted">{timeLeft(c.endDate, now)}</span></div>
@@ -48,6 +48,6 @@ export function Campaigns() {
           <td data-l="Plays in"><div className="name-cell"><div>{where(c)}<small>{plural(reach(c.areaIds, data).length, "tablet")}</small></div></div></td>
           <td data-l="Plays"><Plays c={c} /></td><td data-l="Time left">{timeLeft(c.endDate, now)}</td>
           <td className="act"><Menu label={`Actions for ${c.name}`} items={act.items(c)} /></td></tr>)}</tbody></table>}
-    {pager}{act.dialogs}{adding && <CampaignForm onClose={() => setAdding(false)} />}
+    {pager}</div>{act.dialogs}{adding && <CampaignForm onClose={() => setAdding(false)} />}
   </>;
 }

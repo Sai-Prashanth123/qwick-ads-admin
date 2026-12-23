@@ -2,8 +2,9 @@ import { Link2, Pencil, Printer } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useCampaignActions } from "../components/campaign-actions";
+import { Player } from "../components/Player";
 import { Brand } from "../components/Shell";
-import { CampaignStatus, Dialog, Empty, Menu, VideoThumb } from "../components/ui";
+import { CampaignStatus, Dialog, Empty, Menu } from "../components/ui";
 import { areaNames, coversAll, fmt, fmtDateTime, plural, progress, reach, timeLeft, type Area, type Campaign } from "../lib/domain";
 import { source, type Report as ReportData } from "../lib/source";
 import { messageOf, useData, useNow, useStore } from "../lib/store";
@@ -12,22 +13,27 @@ const fileName = (u: string) => { try { return decodeURIComponent(new URL(u).pat
 
 function Body({ c, areas, tablets }: { c: Campaign; areas: Area[]; tablets: number | null }) {
   const now = useNow(1000), p = progress(c), names = areaNames(c, areas);
+  const reached = coversAll(c) ? tablets : new Set(areas.filter((a) => c.areaIds.includes(a.id)).flatMap((a) => a.devices)).size;
   const span = c.endDate - c.startDate, gone = c.endDate && span > 0 ? Math.min(100, Math.max(0, ((now - c.startDate) / span) * 100)) : null;
+  const clips = c.videoUrls.filter(Boolean).map((u, i) => ({ key: `${i}-${u}`, url: u, title: fileName(u), note: `Video ${i + 1} of ${c.videoUrls.length}` }));
   return <>
-    <div className="report">
-      <section aria-label="Results">
+    <section className="panel stage" aria-label="Results">
+      <div className="stage-main">
         <p className="muted">Recorded plays</p><p className="big">{fmt(c.totalViews)}</p>
-        {p !== null ? <><div className="bar"><i style={{ width: `${p}%` }} /></div><p>{Math.floor(p)}% of the {fmt(c.targetViews)} target. {c.totalViews >= c.targetViews ? "Target reached." : `${fmt(c.targetViews - c.totalViews)} to go.`}</p></>
-          : <p className="muted" style={{ marginTop: 6 }}>No target was set for this campaign.</p>}
-        <div className="sec"><h2>Where it plays</h2>{coversAll(c) ? <p style={{ marginTop: 8 }}>All tablets{tablets !== null && ` (${tablets} registered)`}</p>
-          : <ul className="rows" style={{ marginTop: 10 }}>{names.map((n, i) => { const a = areas.find((x) => x.id === c.areaIds[i]); return <li key={i}><span className={a ? "name" : "muted"}>{n}</span><span className="muted">{a ? plural(a.devices.length, "tablet") : ""}</span></li>; })}</ul>}</div>
+        {p !== null ? <div className="goal"><div className="bar"><i style={{ width: `${p}%` }} /></div><p>{Math.floor(p)}% of the {fmt(c.targetViews)} target. {c.totalViews >= c.targetViews ? "Target reached." : `${fmt(c.targetViews - c.totalViews)} to go.`}</p></div>
+          : <p className="muted goal">No target was set for this campaign.</p>}
+        <dl className="kpis three"><div><dt>Status</dt><dd><CampaignStatus c={c} now={now} /></dd></div><div><dt>Time left</dt><dd>{timeLeft(c.endDate, now, true)}</dd></div><div><dt>Tablets</dt><dd>{reached === null ? "All" : fmt(reached)}</dd></div></dl>
+      </div>
+      {clips.length > 0 && <div className="stage-side"><h2>What passengers see</h2><Player clips={clips} /></div>}
+    </section>
+    <div className="two">
+      <section className="panel"><div className="sec-head"><h2>Schedule</h2></div>
+        {gone !== null && <div className="goal"><div className="bar"><i style={{ width: `${gone}%` }} /></div><p className="muted">{Math.floor(gone)}% of the scheduled time has passed</p></div>}
+        <dl className="facts"><dt>Started</dt><dd>{fmtDateTime(c.startDate)}</dd><dt>{c.endDate && now > c.endDate ? "Ended" : "Ends"}</dt><dd>{c.endDate ? fmtDateTime(c.endDate) : "No end date"}</dd><dt>Created</dt><dd>{fmtDateTime(c.createdAt)}</dd></dl>
       </section>
-      <section aria-label="Schedule"><h2>Schedule</h2>
-        {gone !== null && <><div className="bar"><i style={{ width: `${gone}%` }} /></div><p className="muted">{Math.floor(gone)}% of the scheduled time has passed</p></>}
-        <dl className="facts" style={{ marginTop: 18 }}><dt>Status</dt><dd><CampaignStatus c={c} now={now} /></dd><dt>Time left</dt><dd>{timeLeft(c.endDate, now, true)}</dd><dt>Started</dt><dd>{fmtDateTime(c.startDate)}</dd><dt>{c.endDate && now > c.endDate ? "Ended" : "Ends"}</dt><dd>{c.endDate ? fmtDateTime(c.endDate) : "No end date"}</dd><dt>Created</dt><dd>{fmtDateTime(c.createdAt)}</dd></dl>
-      </section>
+      <section className="panel"><div className="sec-head"><h2>Where it plays</h2></div>{coversAll(c) ? <p>All tablets{tablets !== null && ` (${tablets} registered)`}</p>
+        : <ul className="rows">{names.map((n, i) => { const a = areas.find((x) => x.id === c.areaIds[i]); return <li key={i}><span className={a ? "name" : "muted"}>{n}</span><span className="muted">{a ? plural(a.devices.length, "tablet") : ""}</span></li>; })}</ul>}</section>
     </div>
-    <section className="sec"><div className="sec-head"><h2>{plural(c.videoUrls.length, "video")}</h2></div><div className="vids">{c.videoUrls.map((u) => <figure key={u}><VideoThumb url={u} controls /><figcaption>{fileName(u)}</figcaption></figure>)}</div></section>
   </>;
 }
 
