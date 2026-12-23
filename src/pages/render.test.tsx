@@ -20,9 +20,9 @@ beforeAll(async () => {
 });
 const empty: AppData = { tablets: [], areas: [], campaigns: [], days: [] };
 const cases: [string, string, string, string][] = [
-  ["Dashboard", "/", "Campaign schedule", "No campaigns yet"],
-  ["Campaigns", "/campaigns", "Monsoon tyre check", "No campaigns yet"],
-  ["Campaigns", "/campaigns?view=grid", "Monsoon tyre check", "No campaigns yet"],
+  ["Dashboard", "/", "Campaigns and time left", "No campaigns yet"],
+  ["Campaigns", "/campaigns", "Highway Tyre House", "No campaigns yet"],
+  ["Campaigns", "/campaigns?view=grid", "Highway Tyre House", "No campaigns yet"],
   ["Tablets", "/tablets", "blr-cab-002", "No tablets yet"],
   ["Areas", "/areas?open=area-hitec", "HITEC City", "No areas yet"],
   ["Analytics", "/analytics?range=30", "8,097", "No campaigns to show"],

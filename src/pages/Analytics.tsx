@@ -10,7 +10,7 @@ import { before, between, change, creatives, dayKeys, fmtRate, perDay, perHour, 
 import { useData, useNow } from "../lib/store";
 import { LinkTag } from "./Tablets";
 
-const TABS = [["", "Overview"], ["videos", "Videos"], ["qr", "QR codes"], ["tablets", "Tablets"]];
+const TABS = [["", "Overview"], ["videos", "Ads"], ["qr", "QR codes"], ["tablets", "Tablets"]];
 const share = (n: number, of: number) => (of ? `${Math.round((n / of) * 100)}%` : "–");
 const urlOf = (c: Campaign) => `/campaigns/${encodeURIComponent(c.id)}`;
 
@@ -58,8 +58,8 @@ function Overview({ v }: { v: View }) {
       <Trend v={v} metric="plays" /></section>
     <div className="two">
       <section className="panel">{v.range === 1 ? <Trend v={v} metric="scans" /> : <><div className="sec-head"><h2>When ads play</h2></div><WeekMap grid={grid} /></>}</section>
-      <section className="panel"><div className="sec-head"><h2>Most played videos</h2><button className="link" onClick={() => f.set({ tab: "videos", sort: "" })}>All videos</button></div>
-        {played.length ? <ul className="rows top-clips">{played.slice(0, 5).map((x) => <li key={x.key}><VideoThumb url={x.url} /><div><Link to={urlOf(x.campaign)}>{x.name}</Link><small>{x.campaign.name}</small></div><b>{fmt(x.plays)}</b></li>)}</ul> : <p className="muted">No video has played in this period.</p>}</section>
+      <section className="panel"><div className="sec-head"><h2>Most played ads</h2><button className="link" onClick={() => f.set({ tab: "videos", sort: "" })}>All ads</button></div>
+        {played.length ? <ul className="rows top-clips">{played.slice(0, 5).map((x) => <li key={x.key}><VideoThumb url={x.url} /><div><Link to={urlOf(x.campaign)}>{x.name}</Link><small>{x.campaign.name}</small></div><b>{fmt(x.plays)}</b></li>)}</ul> : <p className="muted">No ad has played in this period.</p>}</section>
     </div>
     <section className="panel flush"><div className="sec-head pad"><h2>Campaigns</h2></div>
       <table className="cards"><thead><tr><Th id="name" f={f} or="-plays">Campaign</Th><th>Status</th><Th id="plays" f={f} or="-plays" num>Plays</Th><th className="num">Share</th><Th id="scans" f={f} or="-plays" num>QR scans</Th><Th id="rate" f={f} or="-plays" num>Scans per 1,000</Th>{v.range > 1 && <th>Trend</th>}</tr></thead>
@@ -73,13 +73,13 @@ function Videos({ v }: { v: View }) {
   const rows = sortBy(all.filter((x) => x.url || x.plays), f, { name: (x) => x.name, campaign: (x) => x.campaign.name, plays: (x) => x.plays, share: (x) => x.share }, "-plays");
   const played = rows.filter((x) => x.plays), most = Math.max(1, ...rows.map((x) => x.plays)), best = [...played].sort((a, b) => b.plays - a.plays)[0], idle = rows.filter((x) => !x.plays && statusOf(x.campaign, v.now) === "Running").length;
   return <>
-    <dl className="panel metrics"><div><dt>Video plays</dt><dd>{fmt(known)}</dd></div><div><dt>Videos played</dt><dd>{fmt(played.length)}</dd></div><div><dt>Most played</dt><dd className="words" title={best?.name}>{best?.name ?? "–"}</dd></div><div><dt>Running, not played</dt><dd>{fmt(idle)}</dd></div></dl>
-    <section className="panel flush">{!rows.length ? <Empty title="No videos yet">Add a video to a campaign to see how often it plays.</Empty> :
-      <table className="cards"><thead><tr><Th id="name" f={f} or="-plays">Video</Th><Th id="campaign" f={f} or="-plays">Campaign</Th><Th id="plays" f={f} or="-plays" num>Plays</Th><Th id="share" f={f} or="-plays" num>Share of campaign</Th>{v.range > 1 && <th>Trend</th>}<th className="act"><span className="sr">Watch</span></th></tr></thead>
+    <dl className="panel metrics"><div><dt>Ad plays</dt><dd>{fmt(known)}</dd></div><div><dt>Ads played</dt><dd>{fmt(played.length)}</dd></div><div><dt>Most played</dt><dd className="words" title={best?.name}>{best?.name ?? "–"}</dd></div><div><dt>Running, not played</dt><dd>{fmt(idle)}</dd></div></dl>
+    <section className="panel flush">{!rows.length ? <Empty title="No ads yet">Add an ad to a campaign to see how often it plays.</Empty> :
+      <table className="cards"><thead><tr><Th id="name" f={f} or="-plays">Ad</Th><Th id="campaign" f={f} or="-plays">Campaign</Th><Th id="plays" f={f} or="-plays" num>Plays</Th><Th id="share" f={f} or="-plays" num>Share of campaign</Th>{v.range > 1 && <th>Trend</th>}<th className="act"><span className="sr">Watch</span></th></tr></thead>
         <tbody>{rows.map((x) => <tr key={x.key}><td className="main"><div className="name-cell"><VideoThumb url={x.url} /><div><span className={x.url ? "name" : "muted"}>{x.name}</span></div></div></td><td data-l="Campaign"><Link className="plain" to={urlOf(x.campaign)}>{x.campaign.name}</Link></td><td data-l="Plays" className="num"><span className="meter"><span className="rail" aria-hidden><i style={{ width: `${(x.plays / most) * 100}%` }} /></span>{fmt(x.plays)}</span></td><td data-l="Share of campaign" className="num">{x.plays ? `${Math.round(x.share)}%` : "–"}</td>{v.range > 1 && <td data-l="Trend"><Spark values={x.trend} /></td>}
           <td className="act">{x.url && <button className="icon-btn" aria-label={`Watch ${x.name}`} onClick={() => setWatch(x.url)}><Play /></button>}</td></tr>)}</tbody></table>}
-      {v.plays > known && <p className="hint pad">{plural(v.plays - known, "play")} came from tablets that did not say which video it was, so {v.plays - known === 1 ? "it is" : "they are"} not listed here.</p>}</section>
-    {watch && <Dialog wide title="Video preview" onClose={() => setWatch(null)}><VideoThumb url={watch} controls /></Dialog>}
+      {v.plays > known && <p className="hint pad">{plural(v.plays - known, "play")} came from tablets that did not say which ad it was, so {v.plays - known === 1 ? "it is" : "they are"} not listed here.</p>}</section>
+    {watch && <Dialog wide title="Ad preview" onClose={() => setWatch(null)}><VideoThumb url={watch} controls /></Dialog>}
   </>;
 }
 
@@ -125,7 +125,7 @@ function Fleet({ now }: { now: number }) {
 function Export({ v, tab }: { v: View; tab: string }) {
   const { tablets, areas } = useData(), rate = (r: number | null) => (r === null ? "" : Math.round(r * 10) / 10);
   const rows = (): (string | number)[][] => tab === "videos"
-    ? [["Video", "Link", "Campaign", "Plays", "Share of campaign %"], ...creatives(v.cs, v.days, []).map((x) => [x.name, x.url, x.campaign.name, x.plays, Math.round(x.share)])]
+    ? [["Ad", "Link", "Campaign", "Plays", "Share of campaign %"], ...creatives(v.cs, v.days, []).map((x) => [x.name, x.url, x.campaign.name, x.plays, Math.round(x.share)])]
     : tab === "qr" ? [["Campaign", "Link", "Scans", "Plays", "Scans per 1,000 plays"], ...v.cs.map((c) => { const r = row(v, c); return [c.name, c.checkoutUrl, r.scans, r.plays, rate(r.rate)]; })]
     : tab === "tablets" ? [["Tablet", "Areas", "Status", "Last active", "Plays today"], ...tablets.map((t) => [t.id, areasOf(t.id, areas).map((a) => a.name).join("; "), linkOf(t, v.now), t.lastSeenAt ? new Date(t.lastSeenAt).toISOString() : "", playsToday(t)])]
     : [["Date", "Campaign", "Plays", "QR scans"], ...v.keys.flatMap((k) => v.days.filter((d) => d.date === k).map((d) => [k, v.cs.find((c) => c.id === d.campaignId)?.name ?? "", d.plays, d.scans]))];

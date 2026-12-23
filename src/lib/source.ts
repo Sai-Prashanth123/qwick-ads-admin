@@ -43,7 +43,7 @@ export interface PairCode { code: string; expiresAt: number }
 export interface Admin { id: number; email: string; createdAt: number }
 
 function demoSource(): Source {
-  const KEY = "qwick-demo-v2", USER = "qwick-demo-user";
+  const KEY = "qwick-demo-v3", USER = "qwick-demo-user";
   let listener: (e: string | null) => void = () => {};
   type Saved = AppData & { made?: string; edited?: boolean };
   const fresh = () => write({ ...demoData(), made: dateKey() });

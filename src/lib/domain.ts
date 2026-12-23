@@ -18,6 +18,7 @@ export interface Tablet extends Health { id: string; isAdmin: boolean; /** Wheth
 /** The part of a tablet that a client may see. The position is rounded to about 1 km. */
 export type ClientDevice = Pick<Tablet, "id" | "model" | "lastSeenAt" | "lat" | "lng">;
 export interface Area { id: string; name: string; devices: string[] }
+/** One business that advertises. Its videos are the ads that run inside the campaign. */
 export interface Campaign {
   id: string; name: string;
   videoUrls: string[]; videoUrl: string;
@@ -210,6 +211,13 @@ export function readCampaign(id: string, r: Raw): Campaign {
 export const fmt = (n: number) => n.toLocaleString("en-IN");
 export const fmtDate = (ms: number) => ms ? new Date(ms).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "Not recorded";
 export const fmtDateTime = (ms: number) => ms ? new Date(ms).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : "Not recorded";
+/** Time left in plain words, such as "8 days left". */
+export function leftInWords(end: number, now = Date.now()): string {
+  if (!end) return "No end date";
+  const ms = end - now;
+  if (ms <= 0) return "Ended";
+  return `${ms >= 2 * DAY ? plural(Math.floor(ms / DAY), "day") : ms >= HOUR ? plural(Math.floor(ms / HOUR), "hour") : plural(Math.max(1, Math.floor(ms / 60_000)), "minute")} left`;
+}
 export function timeLeft(end: number, now = Date.now(), seconds = false): string {
   if (!end) return "No end date";
   const ms = end - now;

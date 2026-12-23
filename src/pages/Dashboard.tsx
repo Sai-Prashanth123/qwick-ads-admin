@@ -3,35 +3,19 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { CampaignForm } from "../components/forms";
 import { Player } from "../components/Player";
-import { Empty } from "../components/ui";
-import { areasOf, DAY, fmt, fmtDateTime, HOUR, linkOf, playsToday, plural, reach, statusOf, STATUSES, sumPlays, timeLeft, type Campaign } from "../lib/domain";
+import { Empty, TimeBar, TimeText } from "../components/ui";
+import { areaNames, areasOf, fmt, HOUR, linkOf, playsToday, plural, reach, statusOf, STATUSES, sumPlays, type Campaign } from "../lib/domain";
 import { useData, useNow } from "../lib/store";
 
-const BACK = 7, AHEAD = 21;
-/** When each campaign runs, against today. Bars fill up as their time passes. */
-function Schedule({ campaigns, now }: { campaigns: Campaign[]; now: number }) {
-  const from = now - BACK * DAY, to = now + AHEAD * DAY, x = (ms: number) => Math.min(100, Math.max(0, ((ms - from) / (to - from)) * 100));
-  const day = new Date(now); day.setHours(0, 0, 0, 0);
-  const ticks = [-7, 7, 14, 21].map((n) => { const d = new Date(day); d.setDate(d.getDate() + n); return d; }).filter((d) => +d > from + DAY / 2 && +d < to - DAY / 2);
-  const rows = campaigns.filter((c) => c.startDate < to && (!c.endDate || c.endDate > from))
-    .sort((a, b) => STATUSES.indexOf(statusOf(a, now)) - STATUSES.indexOf(statusOf(b, now)) || (a.endDate || Infinity) - (b.endDate || Infinity));
-  const shown = rows.slice(0, 12);
-  if (!rows.length) return <Empty title="Nothing scheduled" action={<Link className="btn" to="/campaigns">See all campaigns</Link>}>No campaign ran in the last week or is due to run in the next three.</Empty>;
-  return <>
-    <div className="board">
-      <div className="board-days" aria-hidden><span /><div className="track">{ticks.map((d) => <span key={+d} style={{ left: `${x(+d)}%` }}>{d.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>)}<span className="now-l" style={{ left: `${x(now)}%` }}>Now</span></div><span /></div>
-      {shown.map((c) => {
-        const s = statusOf(c, now), end = c.endDate || to, l = x(c.startDate), r = x(end), done = now >= end ? 100 : Math.max(0, ((x(now) - l) / (r - l || 1)) * 100);
-        const url = `/campaigns/${encodeURIComponent(c.id)}`;
-        return <div className="board-row" key={c.id}><Link to={url}>{c.name}</Link>
-          <div className="track">{ticks.map((d) => <span key={+d} className="tick" style={{ left: `${x(+d)}%` }} />)}
-            <Link to={url} tabIndex={-1} aria-hidden title={`${fmtDateTime(c.startDate)} to ${c.endDate ? fmtDateTime(c.endDate) : "no end date"}`} className={`run s-${s.split(" ")[0].toLowerCase()} ${c.startDate < from ? "cut-l" : ""} ${end >= to ? "cut-r" : ""}`} style={{ left: `${l}%`, width: `${Math.max(0.6, r - l)}%` }}><i style={{ width: `${done}%` }} /></Link>
-            <span className="now" style={{ left: `${x(now)}%` }} /></div>
-          <span>{s === "Running" ? timeLeft(c.endDate, now, true) : s === "Expired" ? "Ended" : s === "Paused" ? "Paused" : "Target met"}</span></div>;
-      })}
-    </div>
-    <div className="legend"><span><i style={{ background: "var(--bar)" }} />Time run</span><span><i style={{ background: "var(--bar-soft)" }} />Time left</span><span><i style={{ background: "var(--paused)" }} />Paused</span><span><i style={{ background: "var(--ended)" }} />Ended</span>{rows.length > shown.length && <Link to="/campaigns">{rows.length - shown.length} more</Link>}</div>
-  </>;
+/** Each campaign that has not ended, soonest to end first, with how much time it has left. */
+function TimeLeft({ campaigns, now }: { campaigns: Campaign[]; now: number }) {
+  const data = useData(), rows = campaigns.filter((c) => statusOf(c, now) !== "Expired")
+    .sort((a, b) => STATUSES.indexOf(statusOf(a, now)) - STATUSES.indexOf(statusOf(b, now)) || (a.endDate || Infinity) - (b.endDate || Infinity)), shown = rows.slice(0, 8);
+  if (!rows.length) return <Empty title="No campaign is running" action={<Link className="btn" to="/campaigns">See all campaigns</Link>}>Every campaign has ended. Extend one, or create a new one.</Empty>;
+  return <><ul className="times">{shown.map((c) => <li key={c.id}>
+    <div><Link to={`/campaigns/${encodeURIComponent(c.id)}`}>{c.name}</Link><small>{plural(c.videoUrls.length, "ad")}, {areaNames(c, data.areas).join(", ")}</small></div>
+    <TimeBar c={c} now={now} /><p><TimeText c={c} now={now} /></p></li>)}</ul>
+    <p className="hint">The bar fills up as a campaign's time passes. {rows.length > shown.length && <Link to="/campaigns">See {rows.length - shown.length} more</Link>}</p></>;
 }
 
 export function Dashboard() {
@@ -63,7 +47,7 @@ export function Dashboard() {
       <section className="panel"><div className="sec-head"><h2>Needs attention</h2></div>{alerts.length ? <ul className="rows alerts">{alerts.map(({ icon: Icon, ...a }) => <li key={a.to}><span className={a.bad ? "tile bad" : "tile"}><Icon /></span><div><span className="name">{a.text}</span><p>{a.note}</p></div><Link className="btn" to={a.to}>{a.go}</Link></li>)}</ul> : <p className="muted">Nothing right now. Every running campaign reaches tablets and no tablet is offline.</p>}</section>
       <section className="panel"><div className="sec-head"><h2>Busiest tablets today</h2><Link to="/tablets?sort=-plays">All tablets</Link></div>{active.length ? <ul className="rows ranks">{byPlays.slice(0, 5).filter((t) => playsToday(t)).map((t) => <li key={t.id}><div><Link to={`/tablets?open=${encodeURIComponent(t.id)}`}>{t.id}</Link><small>{areasOf(t.id, data.areas).map((a) => a.name).join(", ") || "Not in an area"}</small></div><div className="rail"><i style={{ width: `${(playsToday(t) / most) * 100}%` }} /></div><b>{fmt(playsToday(t))}</b></li>)}</ul> : <p className="muted">No tablet has played an ad yet today.</p>}</section>
     </div>
-    <section className="panel"><div className="sec-head"><h2>Campaign schedule</h2><Link to="/campaigns">All campaigns</Link></div>{cs.length ? <Schedule campaigns={cs} now={now} /> : <Empty title="No campaigns yet" action={<button className="btn btn-primary" onClick={() => setAdding(true)}>Create a campaign</button>}>Your campaigns will appear here on a timeline.</Empty>}</section>
+    <section className="panel"><div className="sec-head"><h2>Campaigns and time left</h2><Link to="/campaigns">All campaigns</Link></div>{cs.length ? <TimeLeft campaigns={cs} now={now} /> : <Empty title="No campaigns yet" action={<button className="btn btn-primary" onClick={() => setAdding(true)}>Create a campaign</button>}>Create one campaign for each business. The time each has left shows here.</Empty>}</section>
     {adding && <CampaignForm onClose={() => setAdding(false)} />}
   </>;
 }

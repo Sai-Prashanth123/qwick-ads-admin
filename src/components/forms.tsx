@@ -38,6 +38,40 @@ function CheckList({ items, chosen, onChange, search, empty }: {
   </>;
 }
 
+/** Every place an ad can play, all in view: tick all tablets, or one or more areas. */
+function Places({ all, areas, onChange }: { all: boolean; areas: string[]; onChange(all: boolean, areas: string[]): void }) {
+  const data = useData(), [q, setQ] = useState(""), many = data.areas.length > 8;
+  const gone = areas.filter((id) => !data.areas.some((a) => a.id === id)), shown = data.areas.filter((a) => !many || a.name.toLowerCase().includes(q.trim().toLowerCase()));
+  const toggle = (id: string) => onChange(false, areas.includes(id) ? areas.filter((x) => x !== id) : [...areas, id]);
+  return <>
+    {many && <SearchBox value={q} onChange={setQ} label="Search areas" />}
+    <div className="pickbox places">
+      <label><input type="checkbox" checked={all} onChange={() => onChange(!all, [])} />All tablets<small>{plural(data.tablets.length, "tablet")}</small></label>
+      {gone.map((id) => <label key={id}><input type="checkbox" checked onChange={() => toggle(id)} />Deleted area<small>Untick to remove</small></label>)}
+      {shown.map((a) => <label key={a.id}><input type="checkbox" checked={areas.includes(a.id)} onChange={() => toggle(a.id)} />{a.name}<small>{plural(reach([a.id], data).length, "tablet")}</small></label>)}
+      {!data.areas.length && <p className="muted">No areas yet. Create one to run ads in one part of the city.</p>}
+      {many && !shown.length && <p className="muted">Nothing matches “{q}”.</p>}
+    </div>
+  </>;
+}
+
+/** Adds one more ad to a business's campaign. */
+export function AdForm({ campaign: c, onClose }: { campaign: Campaign; onClose(): void }) {
+  const { run } = useStore(), [url, setUrl] = useState(""), [tried, setTried] = useState(false), [saving, setSaving] = useState(false);
+  const link = url.trim(), err = videoUrlError(url) ?? (c.videoUrls.includes(link) ? "This ad is already in the campaign" : null), show = (tried || !!link) && err;
+  return <Dialog title={`Add an ad to ${c.name}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn btn-primary" form="ad-form" disabled={saving}>{saving ? "Saving" : "Add ad"}</button></>}>
+    <form id="ad-form" className="stack" noValidate onSubmit={async (e) => {
+      e.preventDefault(); setTried(true); if (err || saving) return; setSaving(true);
+      const videoUrls = [...c.videoUrls.filter(Boolean), link];
+      if (await run(() => source.patchCampaign(c.id, { videoUrls, videoUrl: videoUrls[0] }), "Ad added")) onClose(); else setSaving(false);
+    }}>
+      <Field label="Ad video link" error={show || null} hint="A direct link to an MP4 file. It plays in the same areas and until the same date as the rest of this campaign.">
+        <input type="url" autoFocus autoCapitalize="none" value={url} placeholder="https://" aria-invalid={!!show} onChange={(e) => setUrl(e.target.value)} /></Field>
+      {!err && <VideoThumb url={link} controls />}
+    </form>
+  </Dialog>;
+}
+
 export function CampaignForm({ campaign: c, focusLink, onClose }: { campaign?: Campaign; focusLink?: boolean; onClose(): void }) {
   const data = useData(), { run } = useStore();
   const key = useRef(0);
@@ -49,7 +83,7 @@ export function CampaignForm({ campaign: c, focusLink, onClose }: { campaign?: C
   const [unit, setUnit] = useState<Unit>(c?.durationUnit ?? "weeks");
   const [target, setTarget] = useState(c && hasTarget(c.targetViews) ? String(c.targetViews) : "");
   const [link, setLink] = useState(c?.checkoutUrl ?? ""), [left, setLeft] = useState(false);
-  const [tried, setTried] = useState(false), [saving, setSaving] = useState(false), [watching, setWatching] = useState<string | null>(null);
+  const [tried, setTried] = useState(false), [saving, setSaving] = useState(false), [watching, setWatching] = useState<string | null>(null), [newArea, setNewArea] = useState(false);
   const close = useGuard([name, videos.map((v) => v.url), all, areas, value, unit, target, link], onClose);
 
   const n = wholeNumber(value), t = target.trim() ? wholeNumber(target) : null;
@@ -58,7 +92,7 @@ export function CampaignForm({ campaign: c, focusLink, onClose }: { campaign?: C
   const gone = areas.filter((id) => !data.areas.some((a) => a.id === id));
   const urlErr = videos.map((v, i) => videoUrlError(v.url) ?? (videos.findIndex((x) => x.url.trim() === v.url.trim()) < i ? "This link is already in the list" : null));
   const errs = {
-    name: !name.trim() ? "Enter a campaign name" : name.trim().length > 80 ? "Keep the name under 80 characters" : null,
+    name: !name.trim() ? "Enter the business name" : name.trim().length > 80 ? "Keep the name under 80 characters" : null,
     areas: all ? null : !areas.length ? "Choose at least one area, or all tablets" : gone.length ? "Remove the deleted area before saving" : null,
     value: !okN ? "Enter a whole number from 1 to 1000" : moved && end <= Date.now() ? "This ends in the past. Choose a longer duration" : null,
     target: t !== null && !(t >= 1 && t < 999_999_999) ? "Enter a whole number, or leave it empty" : null,
@@ -81,37 +115,37 @@ export function CampaignForm({ campaign: c, focusLink, onClose }: { campaign?: C
       <button className="btn" type="button" onClick={() => void close()}>Cancel</button>
       <button className="btn btn-primary" form="campaign-form" disabled={saving}>{saving ? "Saving" : c ? "Save changes" : "Create campaign"}</button></>}>
       <form id="campaign-form" className="stack" noValidate onSubmit={save}>
-        <Field label="Campaign name" error={tried ? errs.name : null}><input value={name} aria-invalid={tried && !!errs.name} onChange={(e) => setName(e.target.value)} autoFocus={!focusLink} /></Field>
-        <fieldset><legend>Videos</legend>
-          <p className="hint">Tablets play these in order. Use direct links to MP4 files.</p>
+        <Field label="Business name" error={tried ? errs.name : null} hint="One campaign for each business. All its ads go inside."><input value={name} aria-invalid={tried && !!errs.name} onChange={(e) => setName(e.target.value)} autoFocus={!focusLink} /></Field>
+        <fieldset><legend>Ads</legend>
+          <p className="hint">One video is one ad. Tablets play them in this order. Use direct links to MP4 files.</p>
           {videos.map((v, i) => {
             const err = (tried || v.url.trim()) && urlErr[i];
             return <div key={v.k}><div className="vrow">
               <VideoThumb url={videoUrlError(v.url) ? "" : v.url.trim()} />
-              <input type="url" value={v.url} aria-label={`Video link ${i + 1}`} aria-invalid={!!err} placeholder="https://" onChange={(e) => setVideos((x) => x.map((y) => (y.k === v.k ? { ...y, url: e.target.value } : y)))} />
+              <input type="url" value={v.url} aria-label={`Ad ${i + 1} video link`} aria-invalid={!!err} placeholder="https://" onChange={(e) => setVideos((x) => x.map((y) => (y.k === v.k ? { ...y, url: e.target.value } : y)))} />
               <span className="btns">
-                <button type="button" className="icon-btn" aria-label={`Play video ${i + 1}`} disabled={!!videoUrlError(v.url)} onClick={() => setWatching(v.url.trim())}><Play /></button>
-                <button type="button" className="icon-btn" aria-label={`Move video ${i + 1} up`} disabled={!i} onClick={() => move(i, -1)}><ArrowUp /></button>
-                <button type="button" className="icon-btn" aria-label={`Move video ${i + 1} down`} disabled={i === videos.length - 1} onClick={() => move(i, 1)}><ArrowDown /></button>
-                <button type="button" className="icon-btn" aria-label={`Remove video ${i + 1}`} disabled={videos.length === 1} onClick={() => setVideos((x) => x.filter((y) => y.k !== v.k))}><Trash2 /></button>
+                <button type="button" className="icon-btn" aria-label={`Play ad ${i + 1}`} disabled={!!videoUrlError(v.url)} onClick={() => setWatching(v.url.trim())}><Play /></button>
+                <button type="button" className="icon-btn" aria-label={`Move ad ${i + 1} up`} disabled={!i} onClick={() => move(i, -1)}><ArrowUp /></button>
+                <button type="button" className="icon-btn" aria-label={`Move ad ${i + 1} down`} disabled={i === videos.length - 1} onClick={() => move(i, 1)}><ArrowDown /></button>
+                <button type="button" className="icon-btn" aria-label={`Remove ad ${i + 1}`} disabled={videos.length === 1} onClick={() => setVideos((x) => x.filter((y) => y.k !== v.k))}><Trash2 /></button>
               </span></div>{err && <p className="err">{err}</p>}</div>;
           })}
-          <div><button type="button" className="btn" onClick={() => setVideos((v) => [...v, { k: key.current++, url: "" }])}><Plus />Add video</button></div>
+          <div><button type="button" className="btn" onClick={() => setVideos((v) => [...v, { k: key.current++, url: "" }])}><Plus />Add another ad</button></div>
         </fieldset>
-        <Field label="Campaign link (optional)" error={tried || left ? errs.link : null} hint={cleanLink(link) && !errs.link ? "Passengers who scan the QR code open this page, and each scan is counted." : "The page passengers open from the QR code, such as a menu, booking or shop page."}>
-          <input type="url" inputMode="url" autoCapitalize="none" value={link} autoFocus={focusLink} aria-invalid={(tried || left) && !!errs.link} placeholder="https://" onChange={(e) => { setLink(e.target.value); setLeft(false); }} onBlur={() => { setLeft(true); setLink(cleanLink(link)); }} /></Field>
         <fieldset><legend>Where it plays</legend>
-          <div className="choice"><label><input type="radio" name="where" checked={all} onChange={() => setAll(true)} />All tablets</label><label><input type="radio" name="where" checked={!all} onChange={() => setAll(false)} />Chosen areas</label></div>
-          {!all && <CheckList search="Search areas" empty="No areas yet. Create one from the Areas page." chosen={areas} onChange={setAreas}
-            items={[...gone.map((id) => ({ id, label: "Deleted area", note: "Untick to remove" })), ...data.areas.map((a) => ({ id: a.id, label: a.name, note: plural(reach([a.id], data).length, "tablet") }))]} />}
+          <Places all={all} areas={areas} onChange={(x, ids) => { setAll(x); setAreas(ids); }} />
           {tried && errs.areas && <p className="err" role="alert">{errs.areas}</p>}
+          <div><button type="button" className="btn" onClick={() => setNewArea(true)}><Plus />New area</button></div>
         </fieldset>
         <Field label={c ? "Duration from the start date" : "Duration"} error={errs.value} hint={c && !moved ? "The end date stays the same unless you change this." : undefined}>
           <span className="pair"><input inputMode="numeric" value={value} aria-label="Duration" aria-invalid={!!errs.value} onChange={(e) => setValue(e.target.value)} /><Pick label="Duration unit" value={unit} onChange={(v) => setUnit(v as Unit)} options={unitOptions} /></span></Field>
+        <Field label="Campaign link (optional)" error={tried || left ? errs.link : null} hint={cleanLink(link) && !errs.link ? "Passengers who scan the QR code open this page, and each scan is counted." : "The page passengers open from the QR code, such as a menu, booking or shop page."}>
+          <input type="url" inputMode="url" autoCapitalize="none" value={link} autoFocus={focusLink} aria-invalid={(tried || left) && !!errs.link} placeholder="https://" onChange={(e) => { setLink(e.target.value); setLeft(false); }} onBlur={() => { setLeft(true); setLink(cleanLink(link)); }} /></Field>
         <Field label="Target plays (optional)" error={errs.target} hint="Used to show progress in the report."><input inputMode="numeric" value={target} aria-invalid={!!errs.target} placeholder="No target" onChange={(e) => setTarget(e.target.value)} /></Field>
         <dl className="facts sum"><dt>Tablets reached</dt><dd>{count || "None yet"}</dd><dt>Starts</dt><dd>{c ? fmtDateTime(c.startDate) : "As soon as you create it"}</dd><dt>Ends</dt><dd>{okN ? (end ? fmtDateTime(end) : "No end date") : "Enter a duration"}</dd></dl>
       </form>
-      {watching && <Dialog wide title="Video preview" onClose={() => setWatching(null)}><VideoThumb url={watching} controls /></Dialog>}
+      {watching && <Dialog wide title="Ad preview" onClose={() => setWatching(null)}><VideoThumb url={watching} controls /></Dialog>}
+      {newArea && <AreaForm onClose={() => setNewArea(false)} onCreated={(id) => { setAll(false); setAreas((x) => [...x, id]); }} />}
     </Dialog>
   );
 }
@@ -131,7 +165,7 @@ export function ExtendForm({ campaign: c, onClose }: { campaign: Campaign; onClo
   );
 }
 
-export function AreaForm({ area: a, onClose }: { area?: Area; onClose(): void }) {
+export function AreaForm({ area: a, onClose, onCreated }: { area?: Area; onClose(): void; onCreated?(id: string): void }) {
   const data = useData(), { run } = useStore();
   const [name, setName] = useState(a?.name ?? ""), [devices, setDevices] = useState(a?.devices ?? []);
   const [tried, setTried] = useState(false), [saving, setSaving] = useState(false);
@@ -142,8 +176,9 @@ export function AreaForm({ area: a, onClose }: { area?: Area; onClose(): void })
     <Dialog sheet title={a ? "Edit area" : "New area"} onClose={() => void close()} footer={<><button className="btn" onClick={() => void close()}>Cancel</button><button className="btn btn-primary" form="area-form" disabled={saving}>{saving ? "Saving" : a ? "Save changes" : "Create area"}</button></>}>
       <form id="area-form" className="stack" noValidate onSubmit={async (e) => {
         e.preventDefault(); setTried(true); if (err || saving) return; setSaving(true);
-        const ok = await run(() => (a ? source.patchArea(a.id, { name: n, devices }) : source.addArea({ id: crypto.randomUUID(), name: n, devices })), a ? "Changes saved" : "Area created");
-        if (ok) onClose(); else setSaving(false);
+        const id = a?.id ?? crypto.randomUUID();
+        const ok = await run(() => (a ? source.patchArea(id, { name: n, devices }) : source.addArea({ id, name: n, devices })), a ? "Changes saved" : "Area created");
+        if (ok) { if (!a) onCreated?.(id); onClose(); } else setSaving(false);
       }}>
         <Field label="Area name" error={tried ? err : null}><input autoFocus value={name} aria-invalid={tried && !!err} onChange={(e) => setName(e.target.value)} /></Field>
         <fieldset><legend>Tablets in this area</legend>

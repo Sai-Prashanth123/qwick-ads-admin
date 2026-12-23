@@ -47,15 +47,15 @@ export function demoData(now = Date.now()): AppData {
     return { id, name, videoUrls, videoUrl: videoUrls[0], areaIds, areaId: areaIds[0], durationValue: value, durationUnit: unit, isActive, createdAt: startDate, startDate, endDate: addDuration(startDate, value, unit), totalViews, targetViews: target, checkoutUrl: link && `https://example.com/${link}` };
   };
   const campaigns = [
-      c("demo-tyre", "Monsoon tyre check", ["tyres"], ["area-hitec", "area-gachi"], 5 * DAY, 2, "weeks", 6420, "tyres", 15000),
-      c("demo-dental", "Dental clinic opening", ["dental"], ["area-indira"], 6 * DAY + 4 * HOUR, 1, "weeks", 3184, "dental", 4000),
-      c("demo-tiffin", "Office tiffin plans", ["tiffin", "coffee"], ["all"], 3 * DAY, 1, "months", 8097, "tiffin"),
-      c("demo-coffee", "Weekday filter coffee", ["coffee", "tiffin"], ["area-kora", "area-indira"], 2 * DAY, 10, "days", 2256, "coffee", 9000),
-      c("demo-coach", "JEE coaching admissions", ["coaching"], ["area-begum"], 9 * DAY, 3, "weeks", 5000, "jee", 5000),
-      c("demo-gym", "Gym joining week", ["gym"], ["area-hitec"], 4 * DAY, 2, "weeks", 1870, "", NO_TARGET, false),
-      c("demo-saree", "Wedding saree edit", ["saree", "gym"], ["area-begum", "area-gachi"], 12 * DAY, 1, "weeks", 7315, "sarees", 7500),
-      c("demo-eye", "Free eye check camp", ["dental"], ["all"], 24 * DAY, 10, "days", 11260, "eye-camp"),
-      c("demo-flats", "Two-bed flats site visit", ["flats"], ["area-retired"], DAY, 12, "days", 0, "flats", 6000),
+      c("demo-tyre", "Highway Tyre House", ["tyres"], ["area-hitec", "area-gachi"], 5 * DAY, 2, "weeks", 6420, "tyres", 15000),
+      c("demo-dental", "Lakeview Dental Clinic", ["dental"], ["area-indira"], 6 * DAY + 4 * HOUR, 1, "weeks", 3184, "dental", 4000),
+      c("demo-tiffin", "Annapurna Meals", ["tiffin", "coffee"], ["all"], 3 * DAY, 1, "months", 8097, "tiffin"),
+      c("demo-coffee", "Corner Filter Coffee", ["coffee"], ["area-kora", "area-indira"], 2 * DAY, 10, "days", 2256, "coffee", 9000),
+      c("demo-coach", "Rank One JEE Classes", ["coaching"], ["area-begum"], 9 * DAY, 3, "weeks", 5000, "jee", 5000),
+      c("demo-gym", "Ironyard Gym", ["gym"], ["area-hitec"], 4 * DAY, 2, "weeks", 1870, "", NO_TARGET, false),
+      c("demo-saree", "Silk Thread Sarees", ["saree"], ["area-begum", "area-gachi"], 12 * DAY, 1, "weeks", 7315, "sarees", 7500),
+      c("demo-eye", "Clear Sight Eye Care", ["dental"], ["all"], 24 * DAY, 10, "days", 11260, "eye-camp"),
+      c("demo-flats", "Greenfield Homes", ["flats"], ["area-retired"], DAY, 12, "days", 0, "flats", 6000),
   ];
   return { tablets, areas, campaigns, days: demoDays(campaigns, sumPlays(tablets, key(0)), now) };
 }

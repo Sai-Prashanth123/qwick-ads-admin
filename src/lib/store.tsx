@@ -27,8 +27,8 @@ export const messageOf = (e: unknown) => {
 function readPrefs(): Prefs {
   try {
     const p = JSON.parse(localStorage.getItem("qwick-prefs") ?? "{}");
-    return { view: p.view === "grid" ? "grid" : "table", rows: [10, 20, 50].includes(p.rows) ? p.rows : 10 };
-  } catch { return { view: "table", rows: 10 }; }
+    return { view: p.view === "table" ? "table" : "grid", rows: [10, 20, 50].includes(p.rows) ? p.rows : 10 };
+  } catch { return { view: "grid", rows: 10 }; }
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {

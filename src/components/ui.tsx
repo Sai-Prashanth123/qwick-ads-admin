@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Ellipsis, Film, Search, X, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
-import { fmt, hasTarget, progress, statusOf, type Campaign, type Status } from "../lib/domain";
+import { fmt, fmtDate, hasTarget, leftInWords, progress, statusOf, type Campaign, type Status } from "../lib/domain";
 
 export function Dialog({ title, onClose, children, footer, sheet, wide }: {
   title: string; onClose(): void; children: ReactNode; footer?: ReactNode; sheet?: boolean; wide?: boolean;
@@ -75,6 +75,16 @@ export function Plays({ c }: { c: Campaign }) {
       {p !== null && <div className="bar" role="img" aria-label={`${Math.floor(p)}% of target`}><i style={{ width: `${p}%` }} /></div>}
     </div>
   );
+}
+
+/** How much of the campaign's time has passed, with what is left in words. */
+export function TimeBar({ c, now }: { c: Campaign; now: number }) {
+  const span = c.endDate - c.startDate, used = c.endDate && span > 0 ? Math.min(100, Math.max(0, ((now - c.startDate) / span) * 100)) : 0;
+  return <div className={`rail time t-${statusOf(c, now).split(" ")[0].toLowerCase()}`} role="img" aria-label={c.endDate ? `${Math.floor(used)}% of the time has passed` : "No end date"}><i style={{ width: `${used}%` }} /></div>;
+}
+export function TimeText({ c, now }: { c: Campaign; now: number }) {
+  const s = statusOf(c, now);
+  return <><b>{s === "Running" || s === "Expired" ? leftInWords(c.endDate, now) : s}</b>{c.endDate > 0 && <small>{s === "Expired" ? "Ended" : "Ends"} {fmtDate(c.endDate)}</small>}</>;
 }
 
 export function VideoThumb({ url, controls }: { url: string; controls?: boolean }) {

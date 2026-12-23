@@ -1,4 +1,4 @@
-import { Link2, Pencil, QrCode, Printer } from "lucide-react";
+import { Link2, Pencil, Play, Plus, QrCode, Printer, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useCampaignActions } from "../components/campaign-actions";
@@ -23,13 +23,14 @@ function Devices({ devices, areas, now }: { devices: ClientDevice[]; areas: Area
     {rows.some((d) => d.lat !== null) && <p className="hint pad">Locations are the last known position, rounded to about 1 km.</p>}</section>;
 }
 
-function Body({ c, areas, devices, days }: { c: Campaign; areas: Area[]; devices: ClientDevice[]; days: Day[] }) {
+function Body({ c, areas, devices, days, onAdd, onRemove }: { c: Campaign; areas: Area[]; devices: ClientDevice[]; days: Day[]; onAdd?(): void; onRemove?(url: string): void }) {
+  const [watch, setWatch] = useState<string | null>(null);
   const today = dateKey(), span30 = Math.min(30, Math.max(7, Math.ceil((Date.now() - c.startDate) / DAY) + 1));
-  const { keys, plays, vids, scans } = useMemo(() => { const keys = dayKeys(span30); return { keys, plays: perDay(days, keys, "plays"), vids: creatives([c], days, []).filter((x) => x.url || x.plays).sort((a, b) => b.plays - a.plays), scans: sum(days, "scans") }; }, [c, days, span30, today]);
+  const { keys, plays, vids, scans } = useMemo(() => { const keys = dayKeys(span30); return { keys, plays: perDay(days, keys, "plays"), vids: creatives([c], days, []).filter((x) => x.url || x.plays), scans: sum(days, "scans") }; }, [c, days, span30, today]);
   const most = Math.max(1, ...vids.map((x) => x.plays)), counted = sum(days, "plays");
   const now = useNow(1000), p = progress(c), names = areaNames(c, areas);
   const span = c.endDate - c.startDate, gone = c.endDate && span > 0 ? Math.min(100, Math.max(0, ((now - c.startDate) / span) * 100)) : null;
-  const clips = c.videoUrls.filter(Boolean).map((u, i) => ({ key: `${i}-${u}`, url: u, title: fileName(u), note: `Video ${i + 1} of ${c.videoUrls.length}` }));
+  const clips = c.videoUrls.filter(Boolean).map((u, i) => ({ key: `${i}-${u}`, url: u, title: fileName(u), note: `Ad ${i + 1} of ${c.videoUrls.length}` }));
   return <>
     <section className="panel stage" aria-label="Results">
       <div className="stage-main">
@@ -40,12 +41,12 @@ function Body({ c, areas, devices, days }: { c: Campaign; areas: Area[]; devices
       </div>
       {clips.length > 0 && <div className="stage-side"><h2>What passengers see</h2><Player clips={clips} /></div>}
     </section>
-    {counted > 0 && <section className="panel"><Columns title="Plays by day" unit="plays" points={dayPoints(keys, plays, today)} /></section>}
     <div className="two">
-      <section className="panel"><div className="sec-head"><h2>Plays by video</h2></div>{vids.length ? <ul className="rows top-clips">{vids.map((x) => <li key={x.key}><VideoThumb url={x.url} /><div><span className="name">{x.name}</span><div className="rail" aria-hidden><i style={{ width: `${(x.plays / most) * 100}%` }} /></div></div><b>{fmt(x.plays)}</b></li>)}</ul> : <p className="muted">This campaign has no videos.</p>}
-        {!counted && c.totalViews > 0 && <p className="hint" style={{ marginTop: 10 }}>These plays were recorded before plays were counted for each video.</p>}</section>
+      <section className="panel"><div className="sec-head"><h2>Ads in this campaign</h2>{onAdd && <button className="btn no-print" onClick={onAdd}><Plus />Add ad</button>}</div>{vids.length ? <ul className="rows top-clips">{vids.map((x) => <li key={x.key}><VideoThumb url={x.url} /><div><span className="name">{x.name}</span><div className="rail" aria-hidden><i style={{ width: `${(x.plays / most) * 100}%` }} /></div></div><b>{fmt(x.plays)} <small>{x.plays === 1 ? "play" : "plays"}</small></b>{x.url && <span className="btns no-print"><button className="icon-btn" aria-label={`Watch ${x.name}`} onClick={() => setWatch(x.url)}><Play /></button>{onRemove && <button className="icon-btn" aria-label={`Remove ${x.name}`} title={c.videoUrls.length < 2 ? "A campaign needs at least one ad" : undefined} disabled={c.videoUrls.length < 2} onClick={() => onRemove(x.url)}><Trash2 /></button>}</span>}</li>)}</ul> : <p className="muted">This campaign has no ads.</p>}
+        {!counted && c.totalViews > 0 && <p className="hint" style={{ marginTop: 10 }}>These plays were recorded before plays were counted for each ad.</p>}</section>
       <section className="panel"><div className="sec-head"><h2>QR code</h2></div>{c.checkoutUrl ? <div className="qr-row"><QrImage text={scanLink(c.id)} label={`QR code for ${c.name}`} /><dl><div><dt>Scans</dt><dd>{fmt(scans)}</dd></div><div><dt>Scans per 1,000 plays</dt><dd>{fmtRate(scanRate(scans, counted))}</dd></div><div><dt>Opens</dt><dd className="site"><a href={c.checkoutUrl} target="_blank" rel="noreferrer">{host(c.checkoutUrl)}</a></dd></div></dl></div> : <p className="muted">This campaign has no link, so there is no QR code to scan.</p>}</section>
     </div>
+    {counted > 0 && <section className="panel"><Columns title="Plays by day" unit="plays" points={dayPoints(keys, plays, today)} /></section>}
     <div className="two">
       <section className="panel"><div className="sec-head"><h2>Schedule</h2></div>
         {gone !== null && <div className="goal"><div className="bar"><i style={{ width: `${gone}%` }} /></div><p className="muted">{Math.floor(gone)}% of the scheduled time has passed</p></div>}
@@ -55,11 +56,12 @@ function Body({ c, areas, devices, days }: { c: Campaign; areas: Area[]; devices
         : <ul className="rows">{names.map((n, i) => { const a = areas.find((x) => x.id === c.areaIds[i]); return <li key={i}><span className={a ? "name" : "muted"}>{n}</span><span className="muted">{a ? plural(a.devices.length, "tablet") : ""}</span></li>; })}</ul>}</section>
     </div>
     <Devices devices={devices} areas={areas} now={now} />
+    {watch && <Dialog wide title="Ad preview" onClose={() => setWatch(null)}><VideoThumb url={watch} controls /></Dialog>}
   </>;
 }
 
 export function CampaignReport() {
-  const { id } = useParams(), data = useData(), { toast } = useStore(), go = useNavigate();
+  const { id } = useParams(), data = useData(), { toast, run, confirm } = useStore(), go = useNavigate();
   const act = useCampaignActions(() => go("/campaigns", { replace: true })), [link, setLink] = useState<string | null>(null), [code, setCode] = useState(false);
   const c = data.campaigns.find((x) => x.id === id), days = useMemo(() => data.days.filter((d) => d.campaignId === id), [data.days, id]);
   if (!c) return <Empty title="Campaign not found" action={<Link className="btn" to="/campaigns">See all campaigns</Link>}>It may have been deleted.</Empty>;
@@ -71,7 +73,10 @@ export function CampaignReport() {
     <div className="page-head"><div><Link className="crumb no-print" to="/campaigns">Campaigns</Link><h1>{c.name}</h1></div>
       <span className="no-print filters" style={{ margin: 0 }}><button className="btn" onClick={() => act.edit(c)}><Pencil />Edit</button>{c.checkoutUrl && <button className="btn" onClick={() => setCode(true)}><QrCode />QR code</button>}<button className="btn" onClick={() => print()}><Printer />Print or save PDF</button><button className="btn btn-primary" onClick={() => void copy()}><Link2 />Copy client link</button><Menu label="More actions" items={act.items(c, true)} /></span></div>
     {!reach(c.areaIds, data).length && <div className="notice bad no-print"><span>This campaign reaches no tablets. Choose an area that has tablets in it.</span><button className="btn" onClick={() => act.edit(c)}>Choose areas</button></div>}
-    <Body c={c} areas={data.areas.map((a) => ({ ...a, devices: reach([a.id], data) }))} devices={data.tablets.filter((t) => reach(c.areaIds, data).includes(t.id)).map(clientDevice)} days={days} />
+    <Body c={c} areas={data.areas.map((a) => ({ ...a, devices: reach([a.id], data) }))} devices={data.tablets.filter((t) => reach(c.areaIds, data).includes(t.id)).map(clientDevice)} days={days} onAdd={() => act.addAd(c)} onRemove={async (url) => {
+      const videoUrls = c.videoUrls.filter((u) => u !== url);
+      if (await confirm({ title: "Remove this ad?", action: "Remove ad", danger: true, body: `${fileName(url)} stops playing in cabs. The plays it already has stay in the report.` })) void run(() => source.patchCampaign(c.id, { videoUrls, videoUrl: videoUrls[0] }), "Ad removed");
+    }} />
     {act.dialogs}{code && <QrDialog campaign={c} onClose={() => setCode(false)} />}{link && <Dialog title="Client link" onClose={() => setLink(null)}><p style={{ marginBottom: 10 }}>Copy this link and send it to the client.</p><input readOnly autoFocus style={{ width: "100%" }} value={link} onFocus={(e) => e.target.select()} aria-label="Client link" /></Dialog>}
   </>;
 }
