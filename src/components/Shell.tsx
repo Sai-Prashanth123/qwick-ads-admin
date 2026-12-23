@@ -1,10 +1,10 @@
-import { ChartNoAxesColumn, ChevronDown, LayoutDashboard, LogOut, MapPin, Megaphone, Menu as MenuIcon, RefreshCw, Search, Settings, TabletSmartphone, X } from "lucide-react";
+import { ChartNoAxesColumn, LayoutDashboard, LogOut, MapPin, Megaphone, Menu as MenuIcon, RefreshCw, Search, Settings, TabletSmartphone, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { plural } from "../lib/domain";
 import { source } from "../lib/source";
 import { messageOf, useNow, useStore } from "../lib/store";
-import { Dialog, Menu } from "./ui";
+import { Dialog } from "./ui";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -43,6 +43,8 @@ export function Shell() {
         <div className="side-top"><Link to="/" aria-label="Qwick Ads dashboard"><Brand /></Link><button className="icon-btn only-small" onClick={() => setNav(false)} aria-label="Close menu"><X /></button></div>
         <nav aria-label="Main">{NAV.map(({ to, label, icon: Icon }) => <NavLink key={to} to={to} end={to === "/"}><Icon />{label}</NavLink>)}</nav>
         <p className="side-help">Need help?<br /><a href="mailto:support@cabspromo.com">support@cabspromo.com</a></p>
+        <div className="side-user"><span className="avatar" aria-hidden>{user[0].toUpperCase()}</span><span className="who" title={user}>{user}</span></div>
+        <button className="side-out" onClick={() => { source.signOut().catch((e) => toast(messageOf(e), true)); }}><LogOut />Sign out</button>
       </aside>
       <div className="col">
         <header className="top">
@@ -52,8 +54,6 @@ export function Shell() {
             {source.kind === "demo" && <Link to="/settings" className="demo-tag">Demo data</Link>}
             <span className="date">{new Date(now).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}</span>
             <button className="icon-btn" onClick={() => void refresh()} disabled={loading} aria-label="Refresh" title={updatedAt ? `Updated ${mins < 1 ? "just now" : `${plural(mins, "minute")} ago`}` : "Refresh"}><RefreshCw className={loading ? "spin" : ""} /></button>
-            <Menu label="Account" trigger={<><span className="avatar" aria-hidden>{user[0].toUpperCase()}</span><span className="who">{user}</span><ChevronDown /></>}
-              items={[{ label: "Sign out", icon: LogOut, onClick: () => { source.signOut().catch((e) => toast(messageOf(e), true)); } }]} />
           </div>
         </header>
         <main id="main" tabIndex={-1} ref={main}>
