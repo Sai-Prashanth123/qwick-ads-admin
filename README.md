@@ -24,6 +24,8 @@ npm run test:api   # real PHP and MariaDB in Docker. Build first, and start from
 ## Put it on Hostinger
 
 1. Create the website and a MySQL database for it.
+The live panel is https://admin.qwickads.com. For an update, do only step 3, and step 4 if the schema changed.
+
 2. Put `qwick-config.php` one folder **above** `public_html`, where no browser can reach it:
    ```php
    <?php
