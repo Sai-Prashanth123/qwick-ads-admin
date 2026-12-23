@@ -141,22 +141,25 @@ function campaignOut(array $c): array {
         'durationValue' => (int) $c['duration_value'], 'durationUnit' => $c['duration_unit'], 'isActive' => (bool) $c['is_active'],
         'createdAt' => (int) $c['created_at'], 'startDate' => (int) $c['start_date'], 'endDate' => (int) $c['end_date'], 'totalViews' => (int) $c['total_views'], 'targetViews' => (int) $c['target_views']];
 }
-/** Plays and scans for each campaign and day, newest 90 days. */
-function days(?string $campaign = null): array {
-    $from = date('Y-m-d', strtotime('-' . (HISTORY_DAYS - 1) . ' days')); $out = [];
+/** Plays and scans for each campaign and day, newest days only. Rows are read as they come and added up here, which is quicker than grouping in the database. */
+function days(?string $campaign = null, int $back = HISTORY_DAYS): array {
+    $from = date('Y-m-d', strtotime('-' . ($back - 1) . ' days')); $out = []; $none = array_fill(0, 24, 0);
     $where = 'day >= ?' . ($campaign === null ? '' : ' AND campaign_id = ?'); $args = $campaign === null ? [$from] : [$from, $campaign];
-    $row = function (string $c, string $d) use (&$out): string { $out["$d/$c"] ??= ['date' => $d, 'campaignId' => $c, 'plays' => 0, 'scans' => 0, 'videos' => [], 'hours' => array_fill(0, 24, 0), 'scanHours' => array_fill(0, 24, 0)]; return "$d/$c"; };
-    foreach (q("SELECT campaign_id, day, hour, video_id, n FROM plays WHERE $where", $args) as $r) {
-        $k = $row($r['campaign_id'], $r['day']); $n = (int) $r['n'];
-        $out[$k]['plays'] += $n; $out[$k]['hours'][(int) $r['hour']] += $n;
-        if ($r['video_id'] !== '') $out[$k]['videos'][$r['video_id']] = ($out[$k]['videos'][$r['video_id']] ?? 0) + $n;
+    foreach (['plays' => ['hours', 'video_id'], 'scans' => ['scanHours', "''"]] as $table => [$by, $video]) {
+        $s = q("SELECT campaign_id, day, hour, n, $video FROM $table WHERE $where", $args); $s->setFetchMode(PDO::FETCH_NUM);
+        foreach ($s as [$c, $d, $h, $n, $v]) {
+            $k = "$d/$c"; $n = (int) $n;
+            $out[$k] ??= ['date' => $d, 'campaignId' => $c, 'plays' => 0, 'scans' => 0, 'videos' => [], 'hours' => $none, 'scanHours' => $none];
+            $out[$k][$table] += $n; $out[$k][$by][$h] += $n;
+            if ($v !== '') $out[$k]['videos'][$v] = ($out[$k]['videos'][$v] ?? 0) + $n;
+        }
     }
-    foreach (q("SELECT campaign_id, day, hour, n FROM scans WHERE $where", $args) as $r) { $k = $row($r['campaign_id'], $r['day']); $out[$k]['scans'] += (int) $r['n']; $out[$k]['scanHours'][(int) $r['hour']] += (int) $r['n']; }
     ksort($out);
-    return array_map(function ($d) { $d['videos'] = (object) $d['videos']; return $d; }, array_values($out));
+    foreach ($out as &$d) $d['videos'] = (object) $d['videos'];
+    return array_values($out);
 }
 
-function everything(): array { return ['tablets' => tablets(), 'areas' => areas(), 'campaigns' => array_map(campaignOut(...), q('SELECT * FROM campaigns ORDER BY created_at DESC, id')->fetchAll()), 'days' => days()]; }
+function everything(int $back = HISTORY_DAYS): array { return ['tablets' => tablets(), 'areas' => areas(), 'campaigns' => array_map(campaignOut(...), q('SELECT * FROM campaigns ORDER BY created_at DESC, id')->fetchAll()), 'days' => days(null, $back)]; }
 
 /* ---- checking changes ---- */
 /** Turns the sent fields into columns. Only fields that were sent are touched, so plays counted meanwhile are never overwritten. */
@@ -337,7 +340,7 @@ function route(string $m, string $path): mixed {
             q('DELETE FROM sessions WHERE admin_id = ? AND token_hash <> ?', [$me['id'], $me['token_hash']]); return null; // other devices must sign in again
 
         /* the panel */
-        case 'GET data': admin(); return everything();
+        case 'GET data': admin(); return everything(isset($_GET['recent']) ? 2 : HISTORY_DAYS); // after a save the panel only needs the latest days
         case 'GET tablets': admin(); return tablets();
         case 'POST campaigns':
             admin(); $b = body(); $new = newId($b['id'] ?? '');
@@ -411,7 +414,10 @@ try {
         if ($url !== null) { header('Location: ' . $url, true, 302); exit; }
         http_response_code(404); header('Content-Type: text/html; charset=utf-8'); readfile(dirname(__DIR__) . '/index.html'); exit; // the panel shows "no longer in use"
     }
-    send(200, route($_SERVER['REQUEST_METHOD'], preg_replace('#^/api#', '', $path)));
+    $r = route($_SERVER['REQUEST_METHOD'], preg_replace('#^/api#', '', $path));
+    // A save from the panel brings the new data back with it, so every page can show it without asking again.
+    if (isset($_GET['fresh']) && $_SERVER['REQUEST_METHOD'] !== 'GET' && currentAdmin()) $r = ['value' => $r, 'data' => everything(2)];
+    send(200, $r);
 } catch (Fail $e) {
     send($e->status, ['error' => $e->getMessage()]);
 } catch (PDOException $e) {

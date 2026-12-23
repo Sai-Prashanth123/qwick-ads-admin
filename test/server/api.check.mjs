@@ -94,6 +94,14 @@ await test("client report: right tablets, rounded position, nothing private", as
   const r = await ok("GET", `report/${c1.id}`, undefined, { jar: false }); assert.deepEqual(r.devices.map((d) => d.id), ["hyd-cab-1"]); assert.deepEqual(Object.keys(r.devices[0]).sort(), ["id", "lastSeenAt", "lat", "lng", "model"]); assert.equal(r.devices[0].lat, 17.45); assert.equal(r.campaign.totalViews, 108);
   await refused(404, "GET", "report/none", undefined, { jar: false });
 });
+await test("a save brings the new data back, with only the last two days of history", async () => {
+  const c = camp(), made = await ok("POST", "campaigns?fresh=1", c), day = (d) => d.days.filter((x) => x.campaignId === c.id).map((x) => x.plays);
+  assert.ok(made.data.campaigns.some((x) => x.id === c.id));
+  for (const [ago, count] of [[30, 4], [1, 5], [0, 6]]) await sync({ batchId: `h${ago}`, plays: [{ campaignId: c.id, videoId: list.playlist[0].videos[0].id, at: Date.now() - ago * DAY, count }] });
+  assert.deepEqual(day(await ok("GET", "data")), [4, 5, 6]); assert.deepEqual(day(await ok("GET", "data?recent=1")), [5, 6]);
+  assert.ok(!(await ok("DELETE", `campaigns/${c.id}?fresh=1`)).data.campaigns.some((x) => x.id === c.id));
+  const no = await call("POST", "scan/none?fresh=1", undefined, { jar: false }); assert.equal(no.data.data, undefined); // nothing extra for visitors
+});
 await test("paused, finished, moved and deleted ads leave the tablet", async () => {
   const n = async () => (await sync()).playlist.length; assert.equal(await n(), 1);
   await ok("PATCH", `campaigns/${c1.id}`, { isActive: false }); assert.equal(await n(), 0); await ok("PATCH", `campaigns/${c1.id}`, { isActive: true, targetViews: 50 }); assert.equal(await n(), 0);

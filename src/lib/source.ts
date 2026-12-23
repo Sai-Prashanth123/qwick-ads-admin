@@ -1,5 +1,5 @@
 import { demoBeat, demoData } from "./demo";
-import { clientDevice, dateKey, linkError, readArea, readCampaign, readTablet, reach, type AppData, type Area, type Campaign, type ClientDevice, type Tablet } from "./domain";
+import { clientDevice, dateKey, DAY, linkError, readArea, readCampaign, readTablet, reach, type AppData, type Area, type Campaign, type ClientDevice } from "./domain";
 import { blankDay, readDay, type Day } from "./stats";
 
 export interface Report { campaign: Campaign; areas: Area[]; devices: ClientDevice[]; days: Day[] }
@@ -12,8 +12,6 @@ export const scanLink = (id: string) => `${(import.meta.env.VITE_PUBLIC_URL as s
 export interface Source {
   kind: "demo" | "live";
   load(): Promise<AppData>;
-  /** Calls back whenever a tablet reports in or plays an ad. */
-  watchTablets(cb: (ts: Tablet[]) => void): () => void;
   report(id: string): Promise<Report | null>;
   /** Counts one scan of the campaign's QR code and returns the link to open. Null when there is nowhere to send people. */
   scan(id: string): Promise<string | null>;
@@ -67,7 +65,6 @@ function demoSource(): Source {
       const ids = reach(campaign.areaIds, d);
       return { campaign, areas: d.areas, devices: d.tablets.filter((t) => ids.includes(t.id)).map(clientDevice), days: d.days.filter((x) => x.campaignId === id) };
     },
-    watchTablets: (cb) => { const t = setInterval(() => cb(read().tablets), 30_000); return () => clearInterval(t); },
     scan: async (id) => {
       const c = read().campaigns.find((x) => x.id === id);
       if (!c?.checkoutUrl || linkError(c.checkoutUrl)) return null;
@@ -129,16 +126,28 @@ function liveSource(): Source {
   type All = { tablets: Rows; areas: Rows; campaigns: Rows; days: Rows };
   /** The panel's data, when it came along with the first answer. Used once. */
   let first: All | null = null;
+  /** The data as it is just after a save, sent back with the save itself. Only good for the reload that follows at once. */
+  let saved: { data: All; at: number } | null = null;
+  async function save<T = void>(method: string, path: string, body?: unknown): Promise<T> {
+    const r = await call<{ value: T; data: All }>(method, `${path}?fresh=1`, body);
+    saved = { data: r.data, at: Date.now() };
+    return r.value;
+  }
+  /** History already loaded. Older days hardly change, so a refresh within ten minutes asks only for the latest two. */
+  let past: { days: Day[]; at: number; today: string } | null = null;
   return {
     kind: "live",
     load: async () => {
-      const d = first ?? await call<All>("GET", "data"); first = null;
-      return { tablets: asTablets(d.tablets), areas: d.areas.map((r) => readArea(id(r), r)), campaigns: d.campaigns.map((r) => readCampaign(id(r), r)), days: asDays(d.days) };
-    },
-    watchTablets: (cb) => {
-      let off = false;
-      const t = setInterval(() => { if (!document.hidden) call<Rows>("GET", "tablets").then((r) => { if (!off) cb(asTablets(r)); }).catch(() => {}); }, 30_000);
-      return () => { off = true; clearInterval(t); };
+      const known = !first && past && past.today === dateKey() && Date.now() - past.at < 600_000 ? past : null;
+      const quick = known && saved && Date.now() - saved.at < 2000 ? saved.data : null; saved = null;
+      const d = first ?? quick ?? await call<All>("GET", known ? "data?recent=1" : "data"); first = null;
+      let days = asDays(d.days);
+      if (known) {
+        const from = dateKey(new Date(Date.now() - DAY)), here = new Set(d.campaigns.map(id));
+        days = [...known.days.filter((x) => x.date < from && here.has(x.campaignId)), ...days];
+      }
+      past = { days, at: known?.at ?? Date.now(), today: dateKey() };
+      return { tablets: asTablets(d.tablets), areas: d.areas.map((r) => readArea(id(r), r)), campaigns: d.campaigns.map((r) => readCampaign(id(r), r)), days };
     },
     report: async (key) => {
       try {
@@ -147,21 +156,21 @@ function liveSource(): Source {
       } catch (e) { if ((e as { status?: number }).status === 404) return null; throw e; }
     },
     scan: async (key) => (await call<{ url: string | null }>("POST", `scan/${at(key)}`)).url,
-    addCampaign: (c) => call("POST", "campaigns", c),
-    patchCampaign: (key, p) => call("PATCH", `campaigns/${at(key)}`, p),
-    deleteCampaign: (key) => call("DELETE", `campaigns/${at(key)}`),
-    addArea: (a) => call("POST", "areas", a),
-    patchArea: (key, p) => call("PATCH", `areas/${at(key)}`, p),
-    addToArea: (key, ids) => call("POST", `areas/${at(key)}/tablets`, { ids }),
-    deleteArea: (key) => call("DELETE", `areas/${at(key)}`),
-    addTablet: (key) => call("POST", "tablets", { id: key }),
-    pairCode: (key) => call("POST", `tablets/${at(key)}/code`),
-    setAdmin: (key, isAdmin) => call("PATCH", `tablets/${at(key)}`, { isAdmin }),
-    deleteTablet: (key) => call("DELETE", `tablets/${at(key)}`),
+    addCampaign: (c) => save("POST", "campaigns", c),
+    patchCampaign: (key, p) => save("PATCH", `campaigns/${at(key)}`, p),
+    deleteCampaign: (key) => save("DELETE", `campaigns/${at(key)}`),
+    addArea: (a) => save("POST", "areas", a),
+    patchArea: (key, p) => save("PATCH", `areas/${at(key)}`, p),
+    addToArea: (key, ids) => save("POST", `areas/${at(key)}/tablets`, { ids }),
+    deleteArea: (key) => save("DELETE", `areas/${at(key)}`),
+    addTablet: (key) => save("POST", "tablets", { id: key }),
+    pairCode: (key) => save("POST", `tablets/${at(key)}/code`),
+    setAdmin: (key, isAdmin) => save("PATCH", `tablets/${at(key)}`, { isAdmin }),
+    deleteTablet: (key) => save("DELETE", `tablets/${at(key)}`),
     watchUser: (cb) => {
       listener = cb;
       let off = false, known = false, wait = 1000;
-      listener = (e) => { known = true; if (!e) first = null; cb(e); };
+      listener = (e) => { known = true; if (!e) first = past = saved = null; cb(e); };
       // A short loss of internet must not look like being signed out, so this keeps trying.
       const ask = async (early?: Promise<Response>) => {
         try {

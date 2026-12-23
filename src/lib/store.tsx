@@ -44,6 +44,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => source.watchUser((u) => { setUser(u); if (!u) setData(null); }), []);
 
+  const busy = useRef(0);
   const refresh = useCallback(async () => {
     const mine = ++seq.current;
     setLoading(true);
@@ -55,8 +56,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     finally { if (mine === seq.current) setLoading(false); }
   }, []);
   useEffect(() => { if (user) void refresh(); }, [user, refresh]);
-  // Tablet status keeps itself current. Everything else changes on refresh.
-  useEffect(() => (user ? source.watchTablets((tablets) => setData((d) => d && { ...d, tablets })) : undefined), [user]);
+  // Keeps every page current by itself: plays, tablets, and changes made on another device or by another admin.
+  useEffect(() => {
+    if (!user) return;
+    const quiet = async () => {
+      if (document.hidden || busy.current) return;
+      const mine = seq.current;
+      busy.current++;
+      try {
+        const next = await source.load();
+        // Anything saved or refreshed meanwhile is newer than this answer.
+        if (mine === seq.current) { setData(next); setError(null); setUpdatedAt(Date.now()); }
+      } catch { /* the next round tries again */ } finally { busy.current--; }
+    };
+    const t = setInterval(() => void quiet(), 15_000), back = () => void quiet();
+    document.addEventListener("visibilitychange", back);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", back); };
+  }, [user]);
 
   const toast = useCallback((text: string, bad?: boolean) => {
     const id = ++toastId.current;
@@ -64,7 +80,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), bad ? 7000 : 3500);
   }, []);
   const run = useCallback(async (change: () => Promise<void>, done: string) => {
-    try { await change(); } catch (e) { toast(messageOf(e), true); return false; }
+    busy.current++; // no background update may run between the save and its reload
+    try { await change(); } catch (e) { toast(messageOf(e), true); return false; } finally { busy.current--; }
     await refresh(); toast(done); return true;
   }, [refresh, toast]);
   const confirm = useCallback((a: Ask) => new Promise<boolean>((res) => setAsk({ ...a, answer: (v) => { setAsk(null); res(v); } })), []);
