@@ -16,9 +16,9 @@ export function Player({ clips }: { clips: Clip[] }) {
     <div className="device">{!clip.url || broken ? <div className="screen"><Film aria-hidden /><span>This video cannot be played</span></div>
       : <video key={clip.key} ref={video} className="screen" src={clip.url} muted={!sound} playsInline preload="auto" aria-label={clip.title} onEnded={ended} onError={() => setBad((b) => [...b, clip.key])} />}</div>
     <div className="player-bar"><div>{clip.to ? <Link to={clip.to}>{clip.title}</Link> : <b>{clip.title}</b>}{clip.note && <small>{clip.note}</small>}</div>
-      {clips.length > 1 && <button className="icon-btn" aria-label="Previous video" onClick={() => step(-1)}><ChevronLeft /></button>}
+      <span className="ctl">{clips.length > 1 && <button className="icon-btn" aria-label="Previous video" onClick={() => step(-1)}><ChevronLeft /></button>}
       <button className="icon-btn" aria-label={sound ? "Turn sound off" : "Turn sound on"} onClick={() => setSound(!sound)}>{sound ? <Volume2 /> : <VolumeX />}</button>
       <button className="icon-btn" aria-label={on ? "Pause video" : "Play video"} onClick={() => setOn(!on)}>{on ? <Pause /> : <Play />}</button>
-      {clips.length > 1 && <button className="icon-btn" aria-label="Next video" onClick={() => step(1)}><ChevronRight /></button>}</div>
+      {clips.length > 1 && <button className="icon-btn" aria-label="Next video" onClick={() => step(1)}><ChevronRight /></button>}</span></div>
   </div>;
 }
