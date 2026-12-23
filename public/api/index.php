@@ -156,6 +156,8 @@ function days(?string $campaign = null): array {
     return array_map(function ($d) { $d['videos'] = (object) $d['videos']; return $d; }, array_values($out));
 }
 
+function everything(): array { return ['tablets' => tablets(), 'areas' => areas(), 'campaigns' => array_map(campaignOut(...), q('SELECT * FROM campaigns ORDER BY created_at DESC, id')->fetchAll()), 'days' => days()]; }
+
 /* ---- checking changes ---- */
 /** Turns the sent fields into columns. Only fields that were sent are touched, so plays counted meanwhile are never overwritten. */
 function campaignCols(array $b): array {
@@ -298,7 +300,9 @@ function route(string $m, string $path): mixed {
         case 'GET health': db(); return ['ok' => true];
 
         /* signing in */
-        case 'GET session': return ['email' => currentAdmin()['email'] ?? null, 'needsSetup' => !one('SELECT id FROM admins LIMIT 1')];
+        case 'GET session':
+            $me = currentAdmin(); // with ?data=1 a signed-in panel gets everything in one trip
+            return ['email' => $me['email'] ?? null, 'needsSetup' => !$me && !one('SELECT id FROM admins LIMIT 1'), 'data' => $me && isset($_GET['data']) ? everything() : null];
         case 'POST setup':
             fromPanel(); $key = (string) (config()['setup_code'] ?? ''); $who = guard('setup|' . ip(), 5);
             if ($key === '' || !is_string(body()['code'] ?? null) || !hash_equals($key, strtoupper(trim(body()['code'])))) { missed($who); fail(403, 'The setup code is not correct.'); }
@@ -333,7 +337,7 @@ function route(string $m, string $path): mixed {
             q('DELETE FROM sessions WHERE admin_id = ? AND token_hash <> ?', [$me['id'], $me['token_hash']]); return null; // other devices must sign in again
 
         /* the panel */
-        case 'GET data': admin(); return ['tablets' => tablets(), 'areas' => areas(), 'campaigns' => array_map(campaignOut(...), q('SELECT * FROM campaigns ORDER BY created_at DESC, id')->fetchAll()), 'days' => days()];
+        case 'GET data': admin(); return everything();
         case 'GET tablets': admin(); return tablets();
         case 'POST campaigns':
             admin(); $b = body(); $new = newId($b['id'] ?? '');

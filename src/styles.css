@@ -148,7 +148,7 @@ dialog.sheet{margin:0 0 0 auto;height:100dvh;width:min(560px,100vw);animation:sl
 .login-demo{display:grid;gap:12px;margin-top:-8px}.login .hint{font-size:14px}.login .brand{font-size:22px;gap:12px}.login .brand img{width:56px;height:40px}.pw{position:relative}.pw .icon-btn{position:absolute;right:8px;top:8px}.pw input{padding-right:50px!important}
 .login-art{position:sticky;top:0;height:100dvh;background:#2a2042;overflow:hidden}.login-art img{position:absolute;left:50%;top:65%;translate:-50% -65%;max-width:none;width:max(55.6vw,96dvh);height:auto;aspect-ratio:.96}
 @media(max-width:1100px){.login-art img{left:0;translate:0 -65%}}
-.boot{display:grid;place-items:center;height:100dvh;color:var(--ink-3)}.skel{display:grid;gap:16px}.skel i{height:20px;border-radius:5px;background:var(--wash);animation:pulse 1.3s ease-in-out infinite alternate}.skel i:first-child{width:220px;height:28px}.skel i:nth-child(2){height:78px}.skel i:last-child{height:260px}@keyframes pulse{to{background:var(--pulse)}}
+.boot{color:var(--ink-3)}.skel{display:grid;gap:16px}.skel i{height:20px;border-radius:5px;background:var(--wash);animation:pulse 1.3s ease-in-out infinite alternate}.skel i:first-child{width:220px;height:28px}.skel i:nth-child(2){height:78px}.skel i:last-child{height:260px}@keyframes pulse{to{background:var(--pulse)}}
 
 /* phones */
 @media(max-width:719px){.two{grid-template-columns:minmax(0,1fr)}.stage{grid-template-columns:minmax(0,1fr)}.stage-side{border-left:0;border-top:1px solid var(--line)}.stage .player{max-width:560px}.date,.who{display:none}}

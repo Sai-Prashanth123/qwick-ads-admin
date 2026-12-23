@@ -15,7 +15,13 @@ const NAV = [
   { to: "/analytics", label: "Analytics", icon: ChartNoAxesColumn },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
-export const Brand = () => <span className="brand"><img src="/logo.png" alt="" width="42" height="30" />Qwick Ads</span>;
+/** Shown while the server is asked who is signed in. The same picture is in index.html, so nothing jumps. */
+function Boot() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setSlow(true), 5000); return () => clearTimeout(t); }, []);
+  return <div className="boot" role="status"><img src="/logo-small.png" alt="" width="84" height="60" /><p>{slow ? "Still trying to reach the server. Check your internet." : "Loading"}</p></div>;
+}
+export const Brand = () => <span className="brand"><img src="/logo-small.png" alt="" width="42" height="30" />Qwick Ads</span>;
 
 export function ThemeSwitch() {
   const dark = useDark();
@@ -38,7 +44,7 @@ export function Shell() {
   const page = NAV.find((n) => (n.to === "/" ? loc.pathname === "/" : loc.pathname.startsWith(n.to)))?.label ?? "Page not found";
   useEffect(() => { document.title = `${page} | Qwick Ads Admin`; }, [page]);
 
-  if (user === undefined) return <div className="boot" role="status">Loading</div>;
+  if (user === undefined) return <Boot />;
   if (!user) return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />;
   const mins = Math.floor((now - updatedAt) / 60_000);
   return (

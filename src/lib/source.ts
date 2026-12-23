@@ -126,10 +126,13 @@ function liveSource(): Source {
   const id = (r: Record<string, unknown>) => String(r.id ?? ""), at = encodeURIComponent;
   const asTablets = (rows: Rows) => rows.map((r) => readTablet(id(r), r, r));
   const asDays = (rows: Rows) => rows.map((r) => readDay(String(r.campaignId), String(r.date), r));
+  type All = { tablets: Rows; areas: Rows; campaigns: Rows; days: Rows };
+  /** The panel's data, when it came along with the first answer. Used once. */
+  let first: All | null = null;
   return {
     kind: "live",
     load: async () => {
-      const d = await call<{ tablets: Rows; areas: Rows; campaigns: Rows; days: Rows }>("GET", "data");
+      const d = first ?? await call<All>("GET", "data"); first = null;
       return { tablets: asTablets(d.tablets), areas: d.areas.map((r) => readArea(id(r), r)), campaigns: d.campaigns.map((r) => readCampaign(id(r), r)), days: asDays(d.days) };
     },
     watchTablets: (cb) => {
@@ -157,8 +160,18 @@ function liveSource(): Source {
     deleteTablet: (key) => call("DELETE", `tablets/${at(key)}`),
     watchUser: (cb) => {
       listener = cb;
-      call<{ email: string | null }>("GET", "session").then((s) => listener(s.email), () => listener(null));
-      return () => { listener = () => {}; };
+      let off = false, known = false, wait = 1000;
+      listener = (e) => { known = true; if (!e) first = null; cb(e); };
+      // A short loss of internet must not look like being signed out, so this keeps trying.
+      const ask = async (early?: Promise<Response>) => {
+        try {
+          type Start = { email: string | null; data: All | null };
+          const s = (early && await early.then((r) => (r.ok ? r.json() as Promise<Start> : null)).catch(() => null)) ?? await call<Start>("GET", "session?data=1");
+          if (!off && !known) { first = s.data; listener(s.email); }
+        } catch { if (!off && !known) setTimeout(() => { if (!off && !known) void ask(); }, wait); wait = Math.min(wait * 2, 8000); }
+      };
+      const w = window as { qwickStart?: Promise<Response> }, early = w.qwickStart; delete w.qwickStart; void ask(early);
+      return () => { off = true; listener = () => {}; };
     },
     signIn: async (email, password) => { listener((await call<{ email: string }>("POST", "login", { email, password })).email); },
     signOut: async () => { await call("POST", "logout"); listener(null); },

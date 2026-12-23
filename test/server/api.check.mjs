@@ -26,7 +26,9 @@ await test("setup needs the code, a strong password, and works once", async () =
   const r = await call("POST", "setup", { code: "local-test", email: "A@Test.in", password: pw }); assert.equal(r.status, 200);
   const c = r.headers.get("set-cookie"); assert.match(c, /HttpOnly/i); assert.match(c, /SameSite=Strict/i); cookie = c.split(";")[0];
   await refused(409, "POST", "setup", { code: "LOCAL-TEST", email: "b@test.in", password: pw });
-  assert.deepEqual(await ok("GET", "session"), { email: "a@test.in", needsSetup: false });
+  assert.deepEqual(await ok("GET", "session"), { email: "a@test.in", needsSetup: false, data: null });
+  assert.deepEqual(Object.keys((await ok("GET", "session?data=1")).data), ["tablets", "areas", "campaigns", "days"]);
+  assert.equal((await ok("GET", "session?data=1", undefined, { jar: false })).data, null);
 });
 await test("requests from other websites are refused", async () => { await refused(403, "POST", "areas", { id: "x", name: "X" }, { headers: { "X-Qwick": "" } }); });
 await test("bad input gives a clear answer, never a crash", async () => {
