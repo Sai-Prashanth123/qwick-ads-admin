@@ -52,7 +52,7 @@ export function Tablets() {
         <td data-l="Areas">{areasOf(t.id, data.areas).map((a) => a.name).join(", ") || <span className="muted">Not in an area</span>}</td><td data-l="Role">{isAdminTablet(t) ? "Admin" : "User"}</td><td data-l="Activity"><Activity t={t} /></td><td data-l="Plays today" className="num">{fmt(playsToday(t))}</td><td data-l="Last played">{lastPlayed(t)}</td>
         <td className="act"><Menu label={`Actions for ${t.id}`} items={items(t)} /></td></tr>)}</tbody></table>}
     {pager}
-    {open && <TabletSheet t={open} onClose={close} actions={<Menu label="Actions" items={items(open)} trigger={<span className="name">Manage tablet</span>} />} />}
+    {open && <TabletSheet t={open} onClose={close} actions={<Menu label="Actions" items={items(open)} trigger={<span className="btn">Manage tablet</span>} />} />}
     {adding && <AddToArea ids={picked} onClose={(done) => { setAdding(false); if (done) setChosen([]); }} />}
   </>;
 }
