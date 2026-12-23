@@ -32,7 +32,7 @@ The live panel is https://admin.qwickads.com. For an update, do only step 3, and
    return ['url' => 'https://<address>', 'db_host' => '127.0.0.1', 'db_name' => '', 'db_user' => '', 'db_password' => '', 'setup_code' => ''];
    ```
    Never put this file in the repository.
-3. Upload everything in `dist/` to `public_html`, including `.htaccess`.
+3. Upload everything in `dist/` to `public_html`, including `.htaccess`. On every update, give the files a new date on the server (`find . -type f -exec touch {} +`), or visitors can keep getting the old page from the cache.
 4. Create the tables: `php public_html/api/install.php`. It is safe to run again.
 5. Open the panel and create the first admin with the setup code. The code stops working after that.
 
