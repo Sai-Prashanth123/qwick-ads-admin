@@ -1,4 +1,5 @@
 import { Download, RotateCcw } from "lucide-react";
+import { ThemeSwitch } from "../components/Shell";
 import { Pick } from "../components/ui";
 import { dateKey, download, plural } from "../lib/domain";
 import { source } from "../lib/source";
@@ -8,7 +9,8 @@ export function Settings() {
   const data = useData(), { user, prefs, setPrefs, confirm, run, toast } = useStore(), demo = source.kind === "demo";
   return <>
     <div className="page-head"><h1>Settings</h1></div>
-    <div className="panel settings"><section className="setting"><div><h2>Lists</h2><p>Saved in this browser.</p></div><div className="pair" style={{ maxWidth: 420 }}>
+    <div className="panel settings"><section className="setting"><div><h2>Appearance</h2><p>Saved in this browser.</p></div><div className="theme-box"><ThemeSwitch /></div></section>
+    <section className="setting"><div><h2>Lists</h2><p>Saved in this browser.</p></div><div className="pair" style={{ maxWidth: 420 }}>
       <label className="field"><span className="label">Campaigns open as</span><Pick label="Campaigns open as" value={prefs.view} onChange={(v) => setPrefs({ view: v as "table" | "grid" })} options={[["table", "Table"], ["grid", "Grid"]]} /></label>
       <label className="field"><span className="label">Rows per page</span><Pick label="Rows per page" value={String(prefs.rows)} onChange={(v) => setPrefs({ rows: Number(v) })} options={[["10", "10"], ["20", "20"], ["50", "50"]]} /></label></div></section>
     <section className="setting"><div><h2>Account</h2></div><div><p className="name" style={{ color: "var(--ink)", marginBottom: 12 }}>{user}</p><button className="btn" onClick={() => { source.signOut().catch((e) => toast(messageOf(e), true)); }}>Sign out</button></div></section>

@@ -1,11 +1,12 @@
 <!doctype html>
-<html lang="en-IN">
+<html lang="en-IN" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#000000" />
     <link rel="icon" type="image/png" href="/logo.png" />
+    <script>try { if (localStorage.getItem("qwick-theme") === "light") { delete document.documentElement.dataset.theme; document.querySelector('meta[name="theme-color"]').content = "#ffffff"; } } catch {}</script>
     <title>Qwick Ads Admin</title>
   </head>
   <body>

@@ -30,7 +30,7 @@ function Schedule({ campaigns, now }: { campaigns: Campaign[]; now: number }) {
           <span>{s === "Running" ? timeLeft(c.endDate, now, true) : s === "Expired" ? "Ended" : s === "Paused" ? "Paused" : "Target met"}</span></div>;
       })}
     </div>
-    <div className="legend"><span><i style={{ background: "var(--bar)" }} />Time run</span><span><i style={{ background: "var(--bar-soft)" }} />Time left</span><span><i style={{ background: "#a98a55" }} />Paused</span><span><i style={{ background: "#9aa4af" }} />Ended</span>{rows.length > shown.length && <Link to="/campaigns">{rows.length - shown.length} more</Link>}</div>
+    <div className="legend"><span><i style={{ background: "var(--bar)" }} />Time run</span><span><i style={{ background: "var(--bar-soft)" }} />Time left</span><span><i style={{ background: "var(--paused)" }} />Paused</span><span><i style={{ background: "var(--ended)" }} />Ended</span>{rows.length > shown.length && <Link to="/campaigns">{rows.length - shown.length} more</Link>}</div>
   </>;
 }
 

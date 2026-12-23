@@ -1,8 +1,9 @@
-import { ChartNoAxesColumn, LayoutDashboard, LogOut, MapPin, Megaphone, Menu as MenuIcon, RefreshCw, Search, Settings, TabletSmartphone, X } from "lucide-react";
+import { ChartNoAxesColumn, LayoutDashboard, LogOut, MapPin, Megaphone, Menu as MenuIcon, RefreshCw, Search, Settings, Sun, TabletSmartphone, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { plural } from "../lib/domain";
 import { source } from "../lib/source";
+import { setDark, useDark } from "../lib/theme";
 import { messageOf, useNow, useStore } from "../lib/store";
 import { Dialog } from "./ui";
 
@@ -15,6 +16,11 @@ const NAV = [
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 export const Brand = () => <span className="brand"><img src="/logo.png" alt="" width="42" height="30" />Qwick Ads</span>;
+
+export function ThemeSwitch() {
+  const dark = useDark();
+  return <button type="button" className="theme" role="switch" aria-label="White theme" aria-checked={!dark} onClick={() => setDark(!dark)}><Sun /><span>White theme</span><i aria-hidden /></button>;
+}
 
 export function Shell() {
   const { user, data, error, loading, updatedAt, refresh, toast } = useStore();
@@ -43,6 +49,7 @@ export function Shell() {
         <div className="side-top"><Link to="/" aria-label="Qwick Ads dashboard"><Brand /></Link><button className="icon-btn only-small" onClick={() => setNav(false)} aria-label="Close menu"><X /></button></div>
         <nav aria-label="Main">{NAV.map(({ to, label, icon: Icon }) => <NavLink key={to} to={to} end={to === "/"}><Icon />{label}</NavLink>)}</nav>
         <p className="side-help">Need help?<br /><a href="mailto:support@cabspromo.com">support@cabspromo.com</a></p>
+        <div className="side-theme"><ThemeSwitch /></div>
         <div className="side-user"><span className="avatar" aria-hidden>{user[0].toUpperCase()}</span><span className="who" title={user}>{user}</span></div>
         <button className="side-out" onClick={() => { source.signOut().catch((e) => toast(messageOf(e), true)); }}><LogOut />Sign out</button>
       </aside>

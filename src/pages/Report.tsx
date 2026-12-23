@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useCampaignActions } from "../components/campaign-actions";
 import { Player } from "../components/Player";
-import { Brand } from "../components/Shell";
+import { Brand, ThemeSwitch } from "../components/Shell";
 import { CampaignStatus, Dialog, Empty, Menu } from "../components/ui";
 import { areaNames, coversAll, fmt, fmtDateTime, plural, progress, reach, timeLeft, type Area, type Campaign } from "../lib/domain";
 import { source, type Report as ReportData } from "../lib/source";
@@ -61,7 +61,7 @@ export function PublicReport() {
   const load = useCallback(() => { setError(null); source.report(id).then(setR).catch((e) => setError(messageOf(e))); }, [id]);
   useEffect(load, [load]);
   useEffect(() => { document.title = r ? `${r.campaign.name} report | Qwick Ads` : "Campaign report | Qwick Ads"; }, [r]);
-  return <div className="public"><header className="public-top"><Brand />{r && <button className="btn no-print" onClick={() => print()}><Printer />Print or save PDF</button>}</header>
+  return <div className="public"><header className="public-top"><Brand /><div className="public-end no-print"><ThemeSwitch />{r && <button className="btn" onClick={() => print()}><Printer />Print or save PDF</button>}</div></header>
     {error ? <Empty title="The report could not be loaded" action={<button className="btn btn-primary" onClick={load}>Try again</button>}>{error}</Empty>
       : r === undefined ? <div className="skel" role="status" aria-label="Loading"><i /><i /><i /></div>
       : r === null ? <Empty title="Report not found">This campaign may have been removed. Ask your Qwick Ads contact for a new link.</Empty>

@@ -1,7 +1,7 @@
 import { Eye, EyeOff } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Navigate, useLocation } from "react-router-dom";
-import { Brand } from "../components/Shell";
+import { Brand, ThemeSwitch } from "../components/Shell";
 import { Field } from "../components/ui";
 import { source } from "../lib/source";
 import { messageOf, useStore } from "../lib/store";
@@ -19,7 +19,7 @@ export function Login() {
     try { await source.signIn(email.trim(), pw); } catch (x) { setErr(messageOf(x)); } finally { setBusy(false); }
   };
   return <div className="login">
-    <main className="login-form"><Brand />
+    <main className="login-form"><div className="login-top"><Brand /><ThemeSwitch /></div>
       <form onSubmit={submit} noValidate><div><h1>Sign in</h1><p className="muted">Manage campaigns, tablets and areas.</p></div>
         <Field label="Email"><input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
         <div className="field"><label className="label" htmlFor="pw">Password</label><div className="pw"><input id="pw" type={show ? "text" : "password"} autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} /><button type="button" className="icon-btn" aria-label={show ? "Hide password" : "Show password"} onClick={() => setShow(!show)}>{show ? <EyeOff /> : <Eye />}</button></div></div>
