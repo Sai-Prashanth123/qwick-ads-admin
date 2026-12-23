@@ -1,0 +1,154 @@
+import { ArrowDown, ArrowUp, Play, Plus, Trash2 } from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
+import {
+  addDuration, campaignPatch, coversAll, extendEnd, fmtDateTime, hasTarget, newCampaign, plural, reach, UNITS, videoUrlError,
+  type Area, type Campaign, type Unit,
+} from "../lib/domain";
+import { source } from "../lib/source";
+import { useData, useStore } from "../lib/store";
+import { Dialog, Field, Pick, SearchBox, VideoThumb } from "./ui";
+
+const wholeNumber = (s: string) => (/^\d+$/.test(s.trim()) ? Number(s) : NaN);
+const unitOptions = UNITS.map((u) => [u, u[0].toUpperCase() + u.slice(1)] as [string, string]);
+
+/** Closing asks first when something was changed. */
+function useGuard(snapshot: unknown, onClose: () => void) {
+  const { confirm } = useStore();
+  const now = JSON.stringify(snapshot), first = useRef(now);
+  return async () => {
+    if (now === first.current || await confirm({ title: "Discard changes?", body: "What you entered has not been saved.", action: "Discard changes", danger: true })) onClose();
+  };
+}
+
+function CheckList({ items, chosen, onChange, search, empty }: {
+  items: { id: string; label: string; note?: string }[]; chosen: string[]; onChange(ids: string[]): void; search: string; empty: string;
+}) {
+  const [q, setQ] = useState("");
+  const shown = items.filter((i) => i.label.toLowerCase().includes(q.trim().toLowerCase()));
+  const toggle = (id: string) => onChange(chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]);
+  return <>
+    <div className="filters" style={{ margin: 0 }}><SearchBox value={q} onChange={setQ} label={search} />
+      <button type="button" className="link" onClick={() => onChange([...new Set([...chosen, ...shown.map((i) => i.id)])])}>Select {q ? "matching" : "all"}</button>
+      {chosen.length > 0 && <button type="button" className="link" onClick={() => onChange([])}>Clear {chosen.length}</button>}
+    </div>
+    <div className="pickbox">
+      {shown.map((i) => <label key={i.id}><input type="checkbox" checked={chosen.includes(i.id)} onChange={() => toggle(i.id)} />{i.label}{i.note && <small>{i.note}</small>}</label>)}
+      {!shown.length && <p className="muted">{items.length ? `Nothing matches “${q}”.` : empty}</p>}
+    </div>
+  </>;
+}
+
+export function CampaignForm({ campaign: c, onClose }: { campaign?: Campaign; onClose(): void }) {
+  const data = useData(), { run } = useStore();
+  const key = useRef(0);
+  const [name, setName] = useState(c?.name ?? "");
+  const [videos, setVideos] = useState(() => (c?.videoUrls.length ? c.videoUrls : [""]).map((url) => ({ k: key.current++, url })));
+  const [all, setAll] = useState(c ? coversAll(c) : true);
+  const [areas, setAreas] = useState<string[]>(c && !coversAll(c) ? c.areaIds : []);
+  const [value, setValue] = useState(String(c?.durationValue ?? 1));
+  const [unit, setUnit] = useState<Unit>(c?.durationUnit ?? "weeks");
+  const [target, setTarget] = useState(c && hasTarget(c.targetViews) ? String(c.targetViews) : "");
+  const [tried, setTried] = useState(false), [saving, setSaving] = useState(false), [watching, setWatching] = useState<string | null>(null);
+  const close = useGuard([name, videos.map((v) => v.url), all, areas, value, unit, target], onClose);
+
+  const n = wholeNumber(value), t = target.trim() ? wholeNumber(target) : null;
+  const okN = n >= 1 && n <= 1000, moved = !c || n !== c.durationValue || unit !== c.durationUnit;
+  const end = okN ? (moved ? addDuration(c?.startDate || Date.now(), n, unit) : c.endDate) : 0;
+  const gone = areas.filter((id) => !data.areas.some((a) => a.id === id));
+  const urlErr = videos.map((v, i) => videoUrlError(v.url) ?? (videos.findIndex((x) => x.url.trim() === v.url.trim()) < i ? "This link is already in the list" : null));
+  const errs = {
+    name: !name.trim() ? "Enter a campaign name" : name.trim().length > 80 ? "Keep the name under 80 characters" : null,
+    areas: all ? null : !areas.length ? "Choose at least one area, or all tablets" : gone.length ? "Remove the deleted area before saving" : null,
+    value: !okN ? "Enter a whole number from 1 to 1000" : moved && end <= Date.now() ? "This ends in the past. Choose a longer duration" : null,
+    target: t !== null && !(t >= 1 && t < 999_999_999) ? "Enter a whole number, or leave it empty" : null,
+  };
+  const invalid = Object.values(errs).some(Boolean) || urlErr.some(Boolean);
+  const count = reach(all ? ["all"] : areas, data).length;
+  const move = (i: number, by: number) => setVideos((v) => { const x = [...v]; [x[i], x[i + by]] = [x[i + by], x[i]]; return x; });
+
+  async function save(e: FormEvent) {
+    e.preventDefault(); setTried(true);
+    if (invalid || saving) { setTimeout(() => document.querySelector<HTMLElement>("dialog.sheet [aria-invalid=true], dialog.sheet .err")?.scrollIntoView({ block: "center" })); return; }
+    setSaving(true);
+    const draft = { name, videoUrls: videos.map((v) => v.url), areaIds: all ? ["all"] : areas, durationValue: n, durationUnit: unit, target: t };
+    const ok = await run(() => (c ? source.patchCampaign(c.id, campaignPatch(c, draft)) : source.addCampaign(newCampaign(draft))), c ? "Changes saved" : "Campaign created");
+    if (ok) onClose(); else setSaving(false);
+  }
+  return (
+    <Dialog sheet title={c ? "Edit campaign" : "New campaign"} onClose={() => void close()} footer={<>
+      <button className="btn" type="button" onClick={() => void close()}>Cancel</button>
+      <button className="btn btn-primary" form="campaign-form" disabled={saving}>{saving ? "Saving" : c ? "Save changes" : "Create campaign"}</button></>}>
+      <form id="campaign-form" className="stack" noValidate onSubmit={save}>
+        <Field label="Campaign name" error={tried ? errs.name : null}><input value={name} aria-invalid={tried && !!errs.name} onChange={(e) => setName(e.target.value)} autoFocus /></Field>
+        <fieldset><legend>Videos</legend>
+          <p className="hint">Tablets play these in order. Use direct links to MP4 files.</p>
+          {videos.map((v, i) => {
+            const err = (tried || v.url.trim()) && urlErr[i];
+            return <div key={v.k}><div className="vrow">
+              <VideoThumb url={videoUrlError(v.url) ? "" : v.url.trim()} />
+              <input type="url" value={v.url} aria-label={`Video link ${i + 1}`} aria-invalid={!!err} placeholder="https://" onChange={(e) => setVideos((x) => x.map((y) => (y.k === v.k ? { ...y, url: e.target.value } : y)))} />
+              <span className="btns">
+                <button type="button" className="icon-btn" aria-label={`Play video ${i + 1}`} disabled={!!videoUrlError(v.url)} onClick={() => setWatching(v.url.trim())}><Play /></button>
+                <button type="button" className="icon-btn" aria-label={`Move video ${i + 1} up`} disabled={!i} onClick={() => move(i, -1)}><ArrowUp /></button>
+                <button type="button" className="icon-btn" aria-label={`Move video ${i + 1} down`} disabled={i === videos.length - 1} onClick={() => move(i, 1)}><ArrowDown /></button>
+                <button type="button" className="icon-btn" aria-label={`Remove video ${i + 1}`} disabled={videos.length === 1} onClick={() => setVideos((x) => x.filter((y) => y.k !== v.k))}><Trash2 /></button>
+              </span></div>{err && <p className="err">{err}</p>}</div>;
+          })}
+          <div><button type="button" className="btn" onClick={() => setVideos((v) => [...v, { k: key.current++, url: "" }])}><Plus />Add video</button></div>
+        </fieldset>
+        <fieldset><legend>Where it plays</legend>
+          <div className="choice"><label><input type="radio" name="where" checked={all} onChange={() => setAll(true)} />All tablets</label><label><input type="radio" name="where" checked={!all} onChange={() => setAll(false)} />Chosen areas</label></div>
+          {!all && <CheckList search="Search areas" empty="No areas yet. Create one from the Areas page." chosen={areas} onChange={setAreas}
+            items={[...gone.map((id) => ({ id, label: "Deleted area", note: "Untick to remove" })), ...data.areas.map((a) => ({ id: a.id, label: a.name, note: plural(reach([a.id], data).length, "tablet") }))]} />}
+          {tried && errs.areas && <p className="err" role="alert">{errs.areas}</p>}
+        </fieldset>
+        <Field label={c ? "Duration from the start date" : "Duration"} error={errs.value} hint={c && !moved ? "The end date stays the same unless you change this." : undefined}>
+          <span className="pair"><input inputMode="numeric" value={value} aria-label="Duration" aria-invalid={!!errs.value} onChange={(e) => setValue(e.target.value)} /><Pick label="Duration unit" value={unit} onChange={(v) => setUnit(v as Unit)} options={unitOptions} /></span></Field>
+        <Field label="Target plays (optional)" error={errs.target} hint="Used to show progress in the report."><input inputMode="numeric" value={target} aria-invalid={!!errs.target} placeholder="No target" onChange={(e) => setTarget(e.target.value)} /></Field>
+        <dl className="facts sum"><dt>Tablets reached</dt><dd>{count || "None yet"}</dd><dt>Starts</dt><dd>{c ? fmtDateTime(c.startDate) : "As soon as you create it"}</dd><dt>Ends</dt><dd>{okN ? (end ? fmtDateTime(end) : "No end date") : "Enter a duration"}</dd></dl>
+      </form>
+      {watching && <Dialog wide title="Video preview" onClose={() => setWatching(null)}><VideoThumb url={watching} controls /></Dialog>}
+    </Dialog>
+  );
+}
+
+export function ExtendForm({ campaign: c, onClose }: { campaign: Campaign; onClose(): void }) {
+  const { run } = useStore();
+  const [value, setValue] = useState("1"), [unit, setUnit] = useState<Unit>("weeks"), [saving, setSaving] = useState(false);
+  const n = wholeNumber(value), ok = n >= 1 && n <= 1000, end = ok ? extendEnd(c.endDate, n, unit) : 0;
+  return (
+    <Dialog title={`Extend ${c.name}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn btn-primary" form="extend" disabled={!ok || saving}>{saving ? "Saving" : "Extend campaign"}</button></>}>
+      <form id="extend" className="stack" onSubmit={async (e) => { e.preventDefault(); if (!ok) return; setSaving(true); if (await run(() => source.patchCampaign(c.id, { endDate: extendEnd(c.endDate, n, unit) }), "Campaign extended")) onClose(); else setSaving(false); }}>
+        <Field label="Add time" error={ok ? null : "Enter a whole number from 1 to 1000"}><span className="pair"><input autoFocus inputMode="numeric" aria-label="Time to add" value={value} onChange={(e) => setValue(e.target.value)} /><Pick label="Unit" value={unit} onChange={(v) => setUnit(v as Unit)} options={unitOptions} /></span></Field>
+        <dl className="facts sum"><dt>{c.endDate > Date.now() ? "Ends now" : "Ended"}</dt><dd>{fmtDateTime(c.endDate)}</dd><dt>New end</dt><dd>{ok ? fmtDateTime(end) : ""}</dd></dl>
+        {!c.isActive && <p className="hint">This campaign is paused and will stay paused until you resume it.</p>}
+      </form>
+    </Dialog>
+  );
+}
+
+export function AreaForm({ area: a, onClose }: { area?: Area; onClose(): void }) {
+  const data = useData(), { run } = useStore();
+  const [name, setName] = useState(a?.name ?? ""), [devices, setDevices] = useState(a?.devices ?? []);
+  const [tried, setTried] = useState(false), [saving, setSaving] = useState(false);
+  const close = useGuard([name, devices], onClose), n = name.trim();
+  const err = !n ? "Enter an area name" : n.length > 60 ? "Keep the name under 60 characters" : data.areas.some((x) => x.id !== a?.id && x.name.toLowerCase() === n.toLowerCase()) ? "Another area already has this name" : null;
+  const gone = devices.filter((d) => !data.tablets.some((t) => t.id === d));
+  return (
+    <Dialog sheet title={a ? "Edit area" : "New area"} onClose={() => void close()} footer={<><button className="btn" onClick={() => void close()}>Cancel</button><button className="btn btn-primary" form="area-form" disabled={saving}>{saving ? "Saving" : a ? "Save changes" : "Create area"}</button></>}>
+      <form id="area-form" className="stack" noValidate onSubmit={async (e) => {
+        e.preventDefault(); setTried(true); if (err || saving) return; setSaving(true);
+        const ok = await run(() => (a ? source.patchArea(a.id, { name: n, devices }) : source.addArea({ id: crypto.randomUUID(), name: n, devices })), a ? "Changes saved" : "Area created");
+        if (ok) onClose(); else setSaving(false);
+      }}>
+        <Field label="Area name" error={tried ? err : null}><input autoFocus value={name} aria-invalid={tried && !!err} onChange={(e) => setName(e.target.value)} /></Field>
+        <fieldset><legend>Tablets in this area</legend>
+          <CheckList search="Search tablets" empty="No tablets are registered yet." chosen={devices} onChange={setDevices} items={[
+            ...gone.map((id) => ({ id, label: id, note: "No longer registered" })),
+            ...data.tablets.map((t) => ({ id: t.id, label: t.id, note: data.areas.filter((x) => x.id !== a?.id && x.devices.includes(t.id)).map((x) => x.name).join(", ") }))]} />
+          <p className="hint">A tablet can be in more than one area.</p>
+        </fieldset>
+      </form>
+    </Dialog>
+  );
+}

@@ -1,0 +1,40 @@
+import type { ReactNode } from "react";
+import { renderToString } from "react-dom/server";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { beforeAll, expect, it, vi } from "vitest";
+import { demoData } from "../lib/demo";
+import type { AppData } from "../lib/domain";
+
+/** Renders each page to HTML with full and empty data, so a crash on load fails the build. */
+let page: (el: ReactNode, url: string, data: AppData, path?: string) => string;
+let P: Record<string, () => ReactNode>;
+beforeAll(async () => {
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
+  const { Ctx } = await import("../lib/store");
+  const noop = async () => true;
+  page = (el, url, data, path = "*") => renderToString(
+    <Ctx.Provider value={{ user: "Demo user", data, error: null, loading: false, updatedAt: Date.now(), refresh: async () => {}, run: noop, confirm: noop, toast() {}, prefs: { view: "table", rows: 10 }, setPrefs() {} }}>
+      <MemoryRouter initialEntries={[url]}><Routes><Route path={path} element={el} /></Routes></MemoryRouter></Ctx.Provider>).replaceAll("<!-- -->", "");
+  P = { ...(await import("./Dashboard")), ...(await import("./Campaigns")), ...(await import("./Tablets")), ...(await import("./Areas")), ...(await import("./Analytics")), ...(await import("./Settings")), ...(await import("./Report")) } as unknown as typeof P;
+});
+const empty: AppData = { tablets: [], areas: [], campaigns: [] };
+const cases: [string, string, string, string][] = [
+  ["Dashboard", "/", "Campaign schedule", "No campaigns yet"],
+  ["Campaigns", "/campaigns", "Monsoon tyre check", "No campaigns yet"],
+  ["Campaigns", "/campaigns?view=grid", "Monsoon tyre check", "No campaigns yet"],
+  ["Tablets", "/tablets", "blr-cab-002", "No tablets yet"],
+  ["Areas", "/areas?open=area-hitec", "HITEC City", "No areas yet"],
+  ["Analytics", "/analytics", "8,097", "No campaigns to show"],
+  ["Settings", "/settings", "Reset demo data", "0 tablets"],
+];
+it.each(cases)("%s at %s renders with and without data", (name, url, full, none) => {
+  const El = P[name];
+  expect(page(<El />, url, demoData())).satisfy((h: string) => h.includes(full), full);
+  expect(page(<El />, url, empty)).satisfy((h: string) => h.includes(none), none);
+});
+it("report shows the exact count, and says when a campaign is gone", () => {
+  const El = P.CampaignReport;
+  expect(page(<El />, "/campaigns/demo-tyre", demoData(), "/campaigns/:id")).toContain("6,420");
+  expect(page(<El />, "/campaigns/nope", demoData(), "/campaigns/:id")).toContain("Campaign not found");
+});
+it("a missing area shows as deleted", () => expect(page(<P.CampaignReport />, "/campaigns/demo-flats", demoData(), "/campaigns/:id")).toContain("Deleted area"));
