@@ -393,7 +393,7 @@ function route(string $m, string $path): mixed {
                 $t = tabletFromKey();
                 $added = atomic(function () use ($t) { $n = addPlays($t['id'], body()); update('tablets', statusCols(body()['status'] ?? null), $t['id']); return $n; });
                 tidy(); $list = playlist($t['id']); $v = substr(sha1(json_encode($list)), 0, 16);
-                return ['now' => now(), 'counted' => $added, 'version' => $v, 'playlist' => (body()['version'] ?? '') === $v ? null : $list, 'nextSyncSeconds' => 300];
+                return ['now' => now(), 'counted' => $added, 'version' => $v, 'playlist' => (body()['version'] ?? '') === $v ? null : $list, 'nextSyncSeconds' => (int) one('SELECT COUNT(*) AS n FROM tablets')['n'] <= 200 ? 120 : 300];
             }
     }
     fail(404, 'There is nothing at this address.');

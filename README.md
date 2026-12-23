@@ -47,7 +47,7 @@ All requests are `POST` with JSON. Times are milliseconds. Days and hours are co
 `POST /api/tablet/pair` with `{"id": "hyd-cab-042", "code": "ABCD2345"}` returns `{"tabletId", "key"}`.
 Store the key safely on the tablet and send it as the header `X-Tablet-Key` from then on.
 
-**Every 5 minutes**, and when the internet comes back: `POST /api/tablet/sync`
+**Every `nextSyncSeconds`** (2 minutes, or 5 with more than 200 tablets), and when the internet comes back: `POST /api/tablet/sync`
 
 ```json
 {
