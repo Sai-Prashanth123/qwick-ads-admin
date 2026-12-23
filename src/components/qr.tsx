@@ -20,7 +20,7 @@ export const host = (u: string) => { try { return new URL(u).hostname.replace(/^
 /** An address on this computer cannot be opened by a phone. */
 const local = () => /^(localhost|127\.|\[::1\])/.test(location.hostname);
 
-export function QrDialog({ campaign: c, onClose }: { campaign: Campaign; onClose(): void }) {
+export function QrDialog({ campaign: c, onClose }: { campaign: Pick<Campaign, "id" | "name" | "checkoutUrl">; onClose(): void }) {
   const { toast } = useStore(), url = scanLink(c.id), name = `qr-${slug(c.name)}`;
   return <Dialog title={`QR code for ${c.name}`} onClose={onClose} footer={<>
     <button className="btn" onClick={() => saveBlob(`${name}.svg`, new Blob([qrSvg(url)], { type: "image/svg+xml" }))}><Download />SVG</button>
@@ -28,7 +28,7 @@ export function QrDialog({ campaign: c, onClose }: { campaign: Campaign; onClose
     <div className="qr-box"><QrImage text={url} label={`QR code for ${c.name}`} /></div>
     <dl className="facts sum"><dt>Opens</dt><dd>{c.checkoutUrl}</dd><dt>Counted at</dt><dd>{url}</dd></dl>
     <div className="filters" style={{ margin: "14px 0 0" }}><button className="btn" onClick={() => { navigator.clipboard.writeText(url).then(() => toast("Tracked link copied"), () => toast("The link could not be copied. Select it above instead.", true)); }}><Copy />Copy link</button><a className="btn" href={url} target="_blank" rel="noreferrer"><ExternalLink />Test it</a></div>
-    <p className="hint" style={{ marginTop: 14 }}>Each scan is counted for this campaign, then the person goes to the link. You can change the link later without making a new code.
-      {(source.kind === "demo" || local()) && " This is the demo, so the code opens only in this browser. It works on phones once the panel is on its own web address."}</p>
+    <p className="hint" style={{ marginTop: 14 }}>Every scan is counted, then the person goes on to what it opens. You can change that later without making a new code.
+      {source.kind === "demo" ? " This is the demo, so scans from a phone are not counted here. Codes made in the live panel are counted from any phone." : local() && " This address is on your computer, so a phone cannot open it."}</p>
   </Dialog>;
 }

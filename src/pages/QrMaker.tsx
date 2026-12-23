@@ -7,7 +7,7 @@ import { cleanLink, linkError } from "../lib/domain";
 import { onWhite, qrPng, qrSvg, qrText, type Kind } from "../lib/qr";
 
 interface Input { key: string; label: string; type?: string; placeholder?: string; hint?: string }
-const KINDS: { id: Kind; name: string; use: string; icon: LucideIcon; label: string; inputs: Input[] }[] = [
+export const KINDS: { id: Kind; name: string; use: string; icon: LucideIcon; label: string; inputs: Input[] }[] = [
   { id: "link", name: "Website", use: "Open a shop, menu, booking or offer page", icon: Globe, label: "Scan to visit", inputs: [{ key: "url", label: "Web address", type: "url", placeholder: "yourbrand.com" }] },
   { id: "whatsapp", name: "WhatsApp", use: "Start a chat with your business", icon: MessageCircle, label: "Chat on WhatsApp", inputs: [{ key: "phone", label: "WhatsApp number", type: "tel", placeholder: "98765 43210" }, { key: "message", label: "First message (optional)", placeholder: "Hi, I saw your ad in a cab", hint: "Filled in for the customer, ready to send." }] },
   { id: "call", name: "Phone call", use: "Ring your shop or booking desk", icon: Phone, label: "Scan to call", inputs: [{ key: "phone", label: "Phone number", type: "tel", placeholder: "98765 43210" }] },

@@ -10,6 +10,7 @@ import { Areas } from "./pages/Areas";
 import { Campaigns } from "./pages/Campaigns";
 import { Dashboard } from "./pages/Dashboard";
 import { Login } from "./pages/Login";
+import { QrCodes } from "./pages/QrCodes";
 import { QrMaker } from "./pages/QrMaker";
 import { CampaignReport, PublicReport } from "./pages/Report";
 import { Scan } from "./pages/Scan";
@@ -41,6 +42,7 @@ createRoot(document.getElementById("root")!).render(
           <Route path="tablets" element={<Tablets />} />
           <Route path="areas" element={<Areas />} />
           <Route path="analytics" element={<Analytics />} />
+          <Route path="qr-codes" element={<QrCodes />} />
           <Route path="settings" element={<Settings />} />
           <Route path="*" element={<NotFound />} />
         </Route>

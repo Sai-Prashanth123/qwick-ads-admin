@@ -57,7 +57,15 @@ export function demoData(now = Date.now()): AppData {
       c("demo-eye", "Clear Sight Eye Care", ["dental"], ["all"], 24 * DAY, 10, "days", 11260, "eye-camp"),
       c("demo-flats", "Greenfield Homes", ["flats"], ["area-retired"], DAY, 12, "days", 0, "flats", 6000),
   ];
-  return { tablets, areas, campaigns, days: demoDays(campaigns, sumPlays(tablets, key(0)), now) };
+  const scans: [string, number, string][] = [["demo-tiffin", 3, "Android"], ["demomenu", 11, "Android"], ["demo-coffee", 26, "iPhone"], ["demo-tiffin", 41, "Android"], ["democall", 95, "Android"], ["demo-tyre", 130, "Android"], ["demomenu", 210, "iPhone"], ["demo-dental", 340, "Android"]];
+  const recent = scans.map(([codeId, m, device], i) => ({ id: 100 - i, codeId, at: now - m * 60_000, device, ...(codeId.startsWith("demo-") ? { videoId: creativeId(campaigns.find((c) => c.id === codeId)!.videoUrl), tabletId: ids[i] } : {}) }));
+  const codes: AppData["codes"] = [
+    { id: "demomenu", name: "Counter card, Annapurna Meals", kind: "link", fields: { url: "example.com/menu" }, target: "https://example.com/menu", createdAt: now - 6 * DAY, scans: 84 },
+    { id: "democall", name: "Tyre house phone sticker", kind: "call", fields: { phone: "98765 43210" }, target: "tel:+919876543210", createdAt: now - 4 * DAY, scans: 19 },
+  ];
+  const days = demoDays(campaigns, sumPlays(tablets, key(0)), now);
+  const adScans = Object.fromEntries(campaigns.map((c) => { const n = days.filter((d) => d.campaignId === c.id).reduce((a, d) => a + d.scans, 0), vs = c.videoUrls.map(creativeId), first = Math.ceil(n * 0.9 * (vs.length > 1 ? 0.6 : 1)); return [c.id, Object.fromEntries(vs.map((v, i) => [v, i ? Math.floor(n * 0.9) - Math.min(first, Math.floor(n * 0.9)) : Math.min(first, Math.floor(n * 0.9))]))]; }));
+  return { codes, recent, lastScans: Object.fromEntries([...recent].reverse().map((s) => [s.codeId, s.at])), tablets, areas, campaigns, days, adScans };
 }
 
 /** Day by day figures that add up to each campaign's total, and to the tablets' plays today. */

@@ -1,4 +1,4 @@
-import { CalendarPlus, Copy, Film, FileChartColumn, Pause, Pencil, Play, QrCode, Trash2 } from "lucide-react";
+import { CalendarPlus, Copy, Film, FileChartColumn, Pause, Pencil, Play, QrCode, Share2, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { fmt, newCampaign, hasTarget, statusOf, UNITS, type Campaign } from "../lib/domain";
@@ -6,16 +6,17 @@ import { source } from "../lib/source";
 import { useStore } from "../lib/store";
 import { AdForm, CampaignForm, ExtendForm } from "./forms";
 import { QrDialog } from "./qr";
+import { ShareDialog } from "./share";
 import type { MenuItem } from "./ui";
 
 /** Everything that can be done to a campaign, shared by the list and its report. */
-export function useCampaignActions(afterDelete?: () => void): { items(c: Campaign, inReport?: boolean): MenuItem[]; edit(c: Campaign): void; addAd(c: Campaign): void; dialogs: ReactNode } {
+export function useCampaignActions(afterDelete?: () => void): { items(c: Campaign, inReport?: boolean): MenuItem[]; edit(c: Campaign): void; addAd(c: Campaign): void; share(c: Campaign): void; dialogs: ReactNode } {
   const { run, confirm } = useStore(), go = useNavigate();
-  const [editing, setEditing] = useState<Campaign | null>(null), [extending, setExtending] = useState<Campaign | null>(null), [code, setCode] = useState<Campaign | null>(null), [adTo, setAdTo] = useState<Campaign | null>(null);
+  const [editing, setEditing] = useState<Campaign | null>(null), [extending, setExtending] = useState<Campaign | null>(null), [code, setCode] = useState<Campaign | null>(null), [adTo, setAdTo] = useState<Campaign | null>(null), [sharing, setSharing] = useState<Campaign | null>(null);
   const items = (c: Campaign, inReport?: boolean): MenuItem[] => {
     const ended = statusOf(c) === "Expired";
     return [
-      ...(inReport ? [] : [{ label: "View report", icon: FileChartColumn, onClick: () => go(`/campaigns/${encodeURIComponent(c.id)}`) }, { label: "Edit", icon: Pencil, onClick: () => setEditing(c) }]),
+      ...(inReport ? [] : [{ label: "View report", icon: FileChartColumn, onClick: () => go(`/campaigns/${encodeURIComponent(c.id)}`) }, { label: "Edit", icon: Pencil, onClick: () => setEditing(c) }, { label: "Share report", icon: Share2, onClick: () => setSharing(c) }]),
       { label: "Add ad", icon: Film, onClick: () => setAdTo(c) },
       c.isActive
         ? { label: "Pause", icon: Pause, disabled: ended ? "Already ended" : null, onClick: () => void run(() => source.patchCampaign(c.id, { isActive: false }), "Campaign paused") }
@@ -34,5 +35,5 @@ export function useCampaignActions(afterDelete?: () => void): { items(c: Campaig
       } },
     ];
   };
-  return { items, edit: setEditing, addAd: setAdTo, dialogs: <>{adTo && <AdForm campaign={adTo} onClose={() => setAdTo(null)} />}{editing && <CampaignForm campaign={editing} onClose={() => setEditing(null)} />}{extending && <ExtendForm campaign={extending} onClose={() => setExtending(null)} />}{code && <QrDialog campaign={code} onClose={() => setCode(null)} />}</> };
+  return { items, edit: setEditing, addAd: setAdTo, share: setSharing, dialogs: <>{sharing && <ShareDialog campaign={sharing} onClose={() => setSharing(null)} />}{adTo && <AdForm campaign={adTo} onClose={() => setAdTo(null)} />}{editing && <CampaignForm campaign={editing} onClose={() => setEditing(null)} />}{extending && <ExtendForm campaign={extending} onClose={() => setExtending(null)} />}{code && <QrDialog campaign={code} onClose={() => setCode(null)} />}</> };
 }

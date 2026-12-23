@@ -16,9 +16,9 @@ beforeAll(async () => {
   page = (el, url, data, path = "*") => renderToString(
     <Ctx.Provider value={{ user: "Demo user", data, error: null, loading: false, updatedAt: Date.now(), refresh: async () => {}, run: noop, confirm: noop, toast() {}, prefs: { view: "table", rows: 10 }, setPrefs() {} }}>
       <MemoryRouter initialEntries={[url]}><Routes><Route path={path} element={el} /></Routes></MemoryRouter></Ctx.Provider>).replaceAll("<!-- -->", "");
-  P = { ...(await import("./Dashboard")), ...(await import("./Campaigns")), ...(await import("./Tablets")), ...(await import("./Areas")), ...(await import("./Analytics")), ...(await import("./Settings")), ...(await import("./Report")) } as unknown as typeof P;
+  P = { ...(await import("./Dashboard")), ...(await import("./Campaigns")), ...(await import("./Tablets")), ...(await import("./Areas")), ...(await import("./Analytics")), ...(await import("./Settings")), ...(await import("./Report")), ...(await import("./QrCodes")) } as unknown as typeof P;
 });
-const empty: AppData = { tablets: [], areas: [], campaigns: [], days: [] };
+const empty: AppData = { tablets: [], areas: [], campaigns: [], days: [], codes: [], recent: [], lastScans: {}, adScans: {} };
 const cases: [string, string, string, string][] = [
   ["Dashboard", "/", "Campaigns and time left", "No campaigns yet"],
   ["Campaigns", "/campaigns", "Highway Tyre House", "No campaigns yet"],
@@ -30,6 +30,8 @@ const cases: [string, string, string, string][] = [
   ["Analytics", "/analytics?tab=qr", "Add link", "No campaigns to show"],
   ["Analytics", "/analytics?tab=tablets", "Plays today by area", "No tablets yet"],
   ["Tablets", "/tablets?open=hyd-cab-003", "Open in Google Maps", "No tablets yet"],
+  ["QrCodes", "/qr-codes", "Counter card, Annapurna Meals", "No QR codes yet"],
+  ["Areas", "/areas?view=map", "5 of 6 tablets online", "No areas yet"],
   ["Settings", "/settings", "Reset demo data", "0 tablets"],
 ];
 it.each(cases)("%s at %s renders with and without data", (name, url, full, none) => {

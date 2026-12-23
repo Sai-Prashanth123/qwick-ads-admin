@@ -1,3 +1,4 @@
+import type { Kind } from "./qr";
 import type { Day } from "./stats";
 
 export type Unit = "hours" | "days" | "weeks" | "months";
@@ -30,7 +31,13 @@ export interface Campaign {
   /** Where the campaign's QR code sends people. Empty when there is none. */
   checkoutUrl: string;
 }
-export interface AppData { tablets: Tablet[]; areas: Area[]; campaigns: Campaign[]; days: Day[] }
+/** A QR code made in the panel outside a campaign. Its picture holds a counted link that leads to the target. */
+export interface Code { id: string; name: string; kind: Kind; /** What was typed, for editing. */ fields: Record<string, string>; target: string; createdAt: number; scans: number }
+export type NewCode = Omit<Code, "id" | "createdAt" | "scans">;
+export interface ScanEvent { id: number; codeId: string; at: number; device: string; /** The ad and tablet that showed the code, when it was scanned from a screen. */ videoId?: string; tabletId?: string }
+/** Scans of each ad: campaign id, then video id. */
+export type AdScans = Record<string, Record<string, number>>;
+export interface AppData { tablets: Tablet[]; areas: Area[]; campaigns: Campaign[]; days: Day[]; codes: Code[]; /** The newest scans of all codes. */ recent: ScanEvent[]; /** Time of the last scan by code or campaign. */ lastScans: Record<string, number>; adScans: AdScans }
 
 /** The tablet app's stored value for "no target". */
 export const NO_TARGET = 999_999_999;

@@ -1,4 +1,4 @@
-import { ChartNoAxesColumn, LayoutDashboard, LogOut, MapPin, Megaphone, Menu as MenuIcon, RefreshCw, Search, Settings, Sun, TabletSmartphone, X } from "lucide-react";
+import { ChartNoAxesColumn, LayoutDashboard, LogOut, MapPin, Megaphone, Menu as MenuIcon, QrCode, RefreshCw, Search, Settings, Sun, TabletSmartphone, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { plural } from "../lib/domain";
@@ -12,6 +12,7 @@ const NAV = [
   { to: "/campaigns", label: "Campaigns", icon: Megaphone },
   { to: "/tablets", label: "Tablets", icon: TabletSmartphone },
   { to: "/areas", label: "Areas", icon: MapPin },
+  { to: "/qr-codes", label: "QR codes", icon: QrCode },
   { to: "/analytics", label: "Analytics", icon: ChartNoAxesColumn },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
@@ -54,12 +55,13 @@ export function Shell() {
       <aside className={nav ? "side open" : "side"}>
         <div className="side-top"><Link to="/" aria-label="Qwick Ads dashboard"><Brand /></Link><button className="icon-btn only-small" onClick={() => setNav(false)} aria-label="Close menu"><X /></button></div>
         <nav aria-label="Main">{NAV.map(({ to, label, icon: Icon }) => <NavLink key={to} to={to} end={to === "/"}><Icon />{label}</NavLink>)}</nav>
-        <p className="side-help"><a href="/qr" target="_blank" rel="noreferrer">QR code maker</a><br />Need help?<br /><a href="mailto:support@cabspromo.com">support@cabspromo.com</a></p>
+        <p className="side-help">Need help?<br /><a href="mailto:support@cabspromo.com">support@cabspromo.com</a></p>
         <div className="side-theme"><ThemeSwitch /></div>
         <div className="side-user"><span className="avatar" aria-hidden>{user[0].toUpperCase()}</span><span className="who" title={user}>{user}</span></div>
         <button className="side-out" onClick={() => { source.signOut().catch((e) => toast(messageOf(e), true)); }}><LogOut />Sign out</button>
       </aside>
       <div className="col">
+        {source.kind === "demo" && <div className="demo-bar"><span><b>This is the demo.</b> Campaigns, tablets and codes you make here are not real and never reach a cab.</span>{source.reset && import.meta.env.VITE_DATA_SOURCE === "live" && <button className="link" onClick={() => void source.signOut()}>Go to the live panel</button>}</div>}
         <header className="top">
           <button className="icon-btn only-small" onClick={() => setNav(true)} aria-label="Open menu"><MenuIcon /></button>
           <button className="find" onClick={() => setFind(true)}><Search /><span>Find a tablet, campaign or area</span><kbd>Ctrl K</kbd></button>

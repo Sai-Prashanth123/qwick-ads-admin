@@ -16,7 +16,7 @@ const camp = (o = {}) => ({ id: randomUUID(), name: "Test", videoUrls: ["https:/
 const signIn = async (email, password) => { const r = await call("POST", "login", { email, password }, { jar: false }); if (r.status === 200) cookie = r.headers.get("set-cookie").split(";")[0]; return r; };
 
 await test("everything private is closed before signing in", async () => {
-  for (const [m, p] of [["GET", "data"], ["GET", "tablets"], ["GET", "admins"], ["POST", "campaigns"], ["PATCH", "campaigns/x"], ["DELETE", "campaigns/x"], ["POST", "areas"], ["DELETE", "areas/x"], ["POST", "tablets"], ["POST", "tablets/x/code"], ["DELETE", "tablets/x"], ["POST", "password"], ["POST", "admins"], ["DELETE", "admins/1"]]) await refused(401, m, p, m === "GET" ? undefined : {});
+  for (const [m, p] of [["GET", "data"], ["GET", "tablets"], ["GET", "admins"], ["POST", "campaigns"], ["PATCH", "campaigns/x"], ["DELETE", "campaigns/x"], ["POST", "codes"], ["PATCH", "codes/x"], ["DELETE", "codes/x"], ["POST", "areas"], ["DELETE", "areas/x"], ["POST", "tablets"], ["POST", "tablets/x/code"], ["DELETE", "tablets/x"], ["POST", "password"], ["POST", "admins"], ["DELETE", "admins/1"]]) await refused(401, m, p, m === "GET" ? undefined : {});
 });
 await test("setup needs the code, a strong password, and works once", async () => {
   assert.equal((await ok("GET", "session")).needsSetup, true);
@@ -27,7 +27,7 @@ await test("setup needs the code, a strong password, and works once", async () =
   const c = r.headers.get("set-cookie"); assert.match(c, /HttpOnly/i); assert.match(c, /SameSite=Strict/i); cookie = c.split(";")[0];
   await refused(409, "POST", "setup", { code: "LOCAL-TEST", email: "b@test.in", password: pw });
   assert.deepEqual(await ok("GET", "session"), { email: "a@test.in", needsSetup: false, data: null });
-  assert.deepEqual(Object.keys((await ok("GET", "session?data=1")).data), ["tablets", "areas", "campaigns", "days"]);
+  assert.deepEqual(Object.keys((await ok("GET", "session?data=1")).data), ["tablets", "areas", "campaigns", "days", "codes", "recent", "lastScans", "adScans"]);
   assert.equal((await ok("GET", "session?data=1", undefined, { jar: false })).data, null);
 });
 await test("requests from other websites are refused", async () => { await refused(403, "POST", "areas", { id: "x", name: "X" }, { headers: { "X-Qwick": "" } }); });
@@ -83,11 +83,28 @@ await test("twenty tablets reporting at once lose nothing", async () => {
   const { c, days } = await mine(); assert.equal(c.totalViews, 107); assert.equal(days.reduce((n, d) => n + d.plays, 0), 107);
 });
 await test("editing a campaign never erases plays", async () => { await Promise.all([ok("PATCH", `campaigns/${c1.id}`, { name: "Edited", totalViews: 0, createdAt: 1 }), sync({ batchId: "e1", plays: [{ campaignId: c1.id, at: Date.now() }] })]); assert.equal((await mine()).c.totalViews, 108); });
+await test("QR codes made in the panel: every scan is counted, for links, calls and text", async () => {
+  const scan = (id, ua, o = {}) => call("GET", `/q/${id}`, undefined, { jar: false, headers: { "User-Agent": ua, ...o } }), read = async (id) => { const d = await ok("GET", "data"); return { c: d.codes.find((x) => x.id === id), last: d.lastScans[id], log: d.recent.filter((x) => x.codeId === id) }; };
+  for (const o of [{ name: "" }, { kind: "upi" }, { target: "javascript:alert(1)" }, { kind: "call", target: "tel:12" }, { kind: "text", target: "" }]) await refused(422, "POST", "codes", { name: "Menu", kind: "link", target: "https://a.in", fields: {}, ...o });
+  const id = await ok("POST", "codes", { name: "Menu card", kind: "link", target: "https://a.in/menu", fields: { url: "a.in/menu" } }); assert.match(id, /^[a-z2-9]{8}$/);
+  const r = await scan(id, "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0)"); assert.equal(r.status, 302); assert.equal(r.headers.get("location"), "https://a.in/menu");
+  await scan(id, "Mozilla/5.0 (Linux; Android 14)"); await scan(id, "Googlebot/2.1"); await scan(id, "Mozilla/5.0 (Linux; Android 14)", { "Sec-Purpose": "prefetch" });
+  let n = await read(id); assert.equal(n.c.scans, 2); assert.deepEqual(n.c.fields, { url: "a.in/menu" }); assert.deepEqual(n.log.map((x) => x.device), ["Android", "iPhone"]); assert.ok(Date.now() - n.last < 5000);
+  await ok("PATCH", `codes/${id}`, { name: "Menu card", kind: "link", target: "https://b.in", fields: {} }); assert.equal((await scan(id, "Mozilla/5.0")).headers.get("location"), "https://b.in"); assert.equal((await read(id)).c.scans, 3);
+  const tel = await ok("POST", "codes", { name: "Desk", kind: "call", target: "tel:+919876543210", fields: { phone: "98765 43210" } });
+  const p = await scan(tel, "Mozilla/5.0"); assert.equal(p.status, 200); assert.match(p.headers.get("content-type"), /html/); assert.equal((await read(tel)).c.scans, 0);
+  assert.deepEqual(await ok("POST", `scan/${tel}`, {}, { jar: false, headers: { "User-Agent": "Mozilla/5.0" } }), { url: "tel:+919876543210", kind: "call", name: "Desk" }); assert.equal((await read(tel)).c.scans, 1);
+  await Promise.all(Array.from({ length: 15 }, () => scan(id, "Mozilla/5.0 (Linux; Android 14)"))); assert.equal((await read(id)).c.scans, 18);
+  await ok("DELETE", `codes/${id}`); await ok("DELETE", `codes/${tel}`); assert.equal((await scan(id, "Mozilla/5.0")).status, 404); assert.equal((await read(id)).log.length, 0); await refused(404, "DELETE", `codes/${id}`);
+});
 await test("QR scan opens the link and is counted; previews are not", async () => {
   const go = (ua, method = "GET") => call(method, `/q/${c1.id}`, undefined, { jar: false, headers: { "User-Agent": ua } });
   const r = await go("Mozilla/5.0 (Linux; Android 14)"); assert.equal(r.status, 302); assert.equal(r.headers.get("location"), c1.checkoutUrl); assert.match(r.headers.get("cache-control"), /no-store/);
   assert.equal((await go("WhatsApp/2.23")).status, 302); await go("Googlebot/2.1"); await go("Mozilla/5.0", "HEAD");
   const { days } = await mine(); assert.equal(days.reduce((n, d) => n + d.scans, 0), 1); assert.equal(days.at(-1).scanHours.reduce((a, b) => a + b), 1);
+  const [a] = list.playlist[0].videos.map((v) => v.id), from = (qs) => call("GET", `/q/${c1.id}?${qs}`, undefined, { jar: false, headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 14)" } });
+  assert.equal((await from(`a=${a}&t=hyd-cab-1`)).headers.get("location"), c1.checkoutUrl); await from(`a=${a}&t=ghost`); await from("a[]=1&t[]=2"); await from("a='--&t=%00");
+  const d = await ok("GET", "data"); assert.equal(d.adScans[c1.id][a], 2); assert.deepEqual(d.recent.slice(0, 4).map((x) => [x.videoId, x.tabletId]), [["", ""], ["", ""], [a, ""], [a, "hyd-cab-1"]]); assert.equal((await ok("GET", `report/${c1.id}`, undefined, { jar: false })).adScans[a], 2);
   const none = await call("GET", "/q/nope", undefined, { jar: false }); assert.equal(none.status, 404); assert.match(none.data, /<div id="root">/);
 });
 await test("client report: right tablets, rounded position, nothing private", async () => {

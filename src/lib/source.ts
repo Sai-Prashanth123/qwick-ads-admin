@@ -1,8 +1,9 @@
 import { demoBeat, demoData } from "./demo";
-import { clientDevice, dateKey, DAY, linkError, readArea, readCampaign, readTablet, reach, type AppData, type Area, type Campaign, type ClientDevice } from "./domain";
+import { clientDevice, dateKey, DAY, linkError, readArea, readCampaign, readTablet, reach, type AppData, type Area, type Campaign, type AdScans, type ClientDevice, type Code, type NewCode, type ScanEvent } from "./domain";
 import { blankDay, readDay, type Day } from "./stats";
 
-export interface Report { campaign: Campaign; areas: Area[]; devices: ClientDevice[]; days: Day[] }
+export interface Report { campaign: Campaign; areas: Area[]; devices: ClientDevice[]; days: Day[]; /** Scans by video id. */ adScans: Record<string, number>; /** Made-up numbers from the demo. */ example?: boolean }
+export interface Scanned { url: string; kind: string; name: string }
 /** The address inside a campaign's QR code. It counts the scan, then opens the campaign's link. */
 export const scanLink = (id: string) => `${(import.meta.env.VITE_PUBLIC_URL as string | undefined)?.replace(/\/+$/, "") || location.origin}/q/${encodeURIComponent(id)}`;
 /**
@@ -13,8 +14,12 @@ export interface Source {
   kind: "demo" | "live";
   load(): Promise<AppData>;
   report(id: string): Promise<Report | null>;
-  /** Counts one scan of the campaign's QR code and returns the link to open. Null when there is nowhere to send people. */
-  scan(id: string): Promise<string | null>;
+  /** Counts one scan of a QR code and returns what to open. Null when there is nowhere to send people. */
+  scan(id: string): Promise<Scanned | null>;
+  /** Gives the new code's id. */
+  addCode(c: NewCode): Promise<string>;
+  patchCode(id: string, c: NewCode): Promise<void>;
+  deleteCode(id: string): Promise<void>;
   addCampaign(c: Campaign): Promise<void>;
   patchCampaign(id: string, p: Partial<Campaign>): Promise<void>;
   deleteCampaign(id: string): Promise<void>;
@@ -49,7 +54,7 @@ function demoSource(): Source {
     try {
       const d = JSON.parse(localStorage.getItem(KEY) ?? "") as Saved;
       // An untouched demo is made again each day, so its dates never look old.
-      if ([d.tablets, d.areas, d.campaigns, d.days].every(Array.isArray) && (d.edited || d.made === dateKey())) return { ...d, tablets: demoBeat(d.tablets) };
+      if ([d.tablets, d.areas, d.campaigns, d.days].every(Array.isArray) && (d.edited || d.made === dateKey())) return { ...d, codes: d.codes ?? [], recent: d.recent ?? [], lastScans: d.lastScans ?? {}, adScans: d.adScans ?? {}, tablets: demoBeat(d.tablets) };
     } catch { /* first visit, or unreadable: start again */ }
     return fresh();
   };
@@ -63,18 +68,24 @@ function demoSource(): Source {
       const d = read(), campaign = d.campaigns.find((c) => c.id === id);
       if (!campaign) return null;
       const ids = reach(campaign.areaIds, d);
-      return { campaign, areas: d.areas, devices: d.tablets.filter((t) => ids.includes(t.id)).map(clientDevice), days: d.days.filter((x) => x.campaignId === id) };
+      return { campaign, areas: d.areas, devices: d.tablets.filter((t) => ids.includes(t.id)).map(clientDevice), days: d.days.filter((x) => x.campaignId === id), adScans: d.adScans[id] ?? {}, example: true };
     },
     scan: async (id) => {
-      const c = read().campaigns.find((x) => x.id === id);
-      if (!c?.checkoutUrl || linkError(c.checkoutUrl)) return null;
+      const all = read(), c = all.campaigns.find((x) => x.id === id), own = all.codes.find((x) => x.id === id);
+      if (!own && (!c?.checkoutUrl || linkError(c.checkoutUrl))) return null;
       await edit((d) => {
+        const at = Date.now(), ua = navigator.userAgent;
+        d.lastScans[id] = at; d.recent = [{ id: at, codeId: id, at, device: /iPhone/.test(ua) ? "iPhone" : /Android/.test(ua) ? "Android" : "Computer" }, ...d.recent].slice(0, 50);
+        const mine = d.codes.find((x) => x.id === id); if (mine) { mine.scans++; return; }
         let day = d.days.find((x) => x.campaignId === id && x.date === dateKey());
         if (!day) d.days.push(day = blankDay(id, dateKey()));
         day.scans++; day.scanHours[new Date().getHours()]++;
       });
-      return c.checkoutUrl;
+      return own ? { url: own.target, kind: own.kind, name: own.name } : { url: c!.checkoutUrl, kind: "campaign", name: c!.name };
     },
+    addCode: async (c) => { const id = Math.random().toString(36).slice(2, 10).padEnd(8, "x"); await edit((d) => { d.codes.unshift({ ...c, id, createdAt: Date.now(), scans: 0 }); }); return id; },
+    patchCode: (id, c) => edit((d) => { Object.assign(must(d.codes.find((x) => x.id === id)), c); }),
+    deleteCode: (id) => edit((d) => { d.codes = d.codes.filter((x) => x.id !== id); d.recent = d.recent.filter((s) => s.codeId !== id); }),
     addCampaign: (c) => edit((d) => { d.campaigns.unshift(c); }),
     patchCampaign: (id, p) => edit((d) => { Object.assign(must(d.campaigns.find((c) => c.id === id)), p); }),
     deleteCampaign: (id) => edit((d) => { d.campaigns = d.campaigns.filter((c) => c.id !== id); d.days = d.days.filter((x) => x.campaignId !== id); }),
@@ -123,7 +134,7 @@ function liveSource(): Source {
   const id = (r: Record<string, unknown>) => String(r.id ?? ""), at = encodeURIComponent;
   const asTablets = (rows: Rows) => rows.map((r) => readTablet(id(r), r, r));
   const asDays = (rows: Rows) => rows.map((r) => readDay(String(r.campaignId), String(r.date), r));
-  type All = { tablets: Rows; areas: Rows; campaigns: Rows; days: Rows };
+  type All = { tablets: Rows; areas: Rows; campaigns: Rows; days: Rows; codes?: Code[]; recent?: ScanEvent[]; lastScans?: Record<string, number>; adScans?: AdScans };
   /** The panel's data, when it came along with the first answer. Used once. */
   let first: All | null = null;
   /** The data as it is just after a save, sent back with the save itself. Only good for the reload that follows at once. */
@@ -147,15 +158,18 @@ function liveSource(): Source {
         days = [...known.days.filter((x) => x.date < from && here.has(x.campaignId)), ...days];
       }
       past = { days, at: known?.at ?? Date.now(), today: dateKey() };
-      return { tablets: asTablets(d.tablets), areas: d.areas.map((r) => readArea(id(r), r)), campaigns: d.campaigns.map((r) => readCampaign(id(r), r)), days };
+      return { tablets: asTablets(d.tablets), areas: d.areas.map((r) => readArea(id(r), r)), campaigns: d.campaigns.map((r) => readCampaign(id(r), r)), days, codes: d.codes ?? [], recent: d.recent ?? [], lastScans: d.lastScans ?? {}, adScans: d.adScans ?? {} };
     },
     report: async (key) => {
       try {
-        const r = await call<{ campaign: Record<string, unknown>; areas: Rows; devices: Rows; days: Rows }>("GET", `report/${at(key)}`);
-        return { campaign: readCampaign(id(r.campaign), r.campaign), areas: r.areas.map((a) => readArea(id(a), a)), devices: asTablets(r.devices).map(clientDevice), days: asDays(r.days) };
-      } catch (e) { if ((e as { status?: number }).status === 404) return null; throw e; }
+        const r = await call<{ campaign: Record<string, unknown>; areas: Rows; devices: Rows; days: Rows; adScans?: Record<string, number> }>("GET", `report/${at(key)}`);
+        return { campaign: readCampaign(id(r.campaign), r.campaign), areas: r.areas.map((a) => readArea(id(a), a)), devices: asTablets(r.devices).map(clientDevice), days: asDays(r.days), adScans: r.adScans ?? {} };
+      } catch (e) { if ((e as { status?: number }).status === 404) return demoLink(key) ? demoSource().report(key) : null; throw e; }
     },
-    scan: async (key) => (await call<{ url: string | null }>("POST", `scan/${at(key)}`)).url,
+    scan: async (key) => { const s = await call<Scanned | { url: null }>("POST", `scan/${at(key)}`); return s.url !== null ? s : demoLink(key) ? demoSource().scan(key) : null; },
+    addCode: (c) => save<string>("POST", "codes", c),
+    patchCode: (key, c) => save("PATCH", `codes/${at(key)}`, c),
+    deleteCode: (key) => save("DELETE", `codes/${at(key)}`),
     addCampaign: (c) => save("POST", "campaigns", c),
     patchCampaign: (key, p) => save("PATCH", `campaigns/${at(key)}`, p),
     deleteCampaign: (key) => save("DELETE", `campaigns/${at(key)}`),
@@ -192,6 +206,8 @@ function liveSource(): Source {
 }
 
 const live = env.VITE_DATA_SOURCE === "live", MODE = "qwick-mode";
+/** Links copied from the demo look the same as real ones. The database does not know them, so they fall back to the demo's own data. */
+const demoLink = (id: string) => { try { return /^demo(-|menu$|call$)/.test(id) || localStorage.getItem(MODE) === "demo"; } catch { return false; } };
 /** On the live site a visitor can look around in the demo. Links meant for the public always use live data. */
 const demoChosen = () => { try { return localStorage.getItem(MODE) === "demo" && !/^\/(q|report)\//.test(location.pathname); } catch { return false; } };
 export const source: Source = live && !demoChosen() ? liveSource() : demoSource();

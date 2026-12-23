@@ -6,3 +6,5 @@ dist
 !.env.live
 *.log
 .DS_Store
+
+*.tsbuildinfo

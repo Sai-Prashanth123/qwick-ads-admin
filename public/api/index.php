@@ -159,7 +159,7 @@ function days(?string $campaign = null, int $back = HISTORY_DAYS): array {
     return array_values($out);
 }
 
-function everything(int $back = HISTORY_DAYS): array { return ['tablets' => tablets(), 'areas' => areas(), 'campaigns' => array_map(campaignOut(...), q('SELECT * FROM campaigns ORDER BY created_at DESC, id')->fetchAll()), 'days' => days(null, $back)]; }
+function everything(int $back = HISTORY_DAYS): array { return ['tablets' => tablets(), 'areas' => areas(), 'campaigns' => array_map(campaignOut(...), q('SELECT * FROM campaigns ORDER BY created_at DESC, id')->fetchAll()), 'days' => days(null, $back), 'codes' => codes(), 'recent' => recentScans(), 'lastScans' => lastScans(), 'adScans' => adScans()]; }
 
 /* ---- checking changes ---- */
 /** Turns the sent fields into columns. Only fields that were sent are touched, so plays counted meanwhile are never overwritten. */
@@ -281,18 +281,64 @@ function addPlays(string $tablet, array $b): int {
 }
 function tidy(): void {
     if (random_int(1, 200) !== 1) return;
-    q('DELETE FROM batches WHERE at < ?', [now() - 100 * 86400000]); q('DELETE FROM sessions WHERE expires_at < ?', [now()]); q('DELETE FROM attempts WHERE at < ?', [now() - 86400000]);
+    q('DELETE FROM batches WHERE at < ?', [now() - 100 * 86400000]); q('DELETE FROM sessions WHERE expires_at < ?', [now()]); q('DELETE FROM attempts WHERE at < ?', [now() - 86400000]); q('DELETE FROM scan_log WHERE at < ?', [now() - 400 * 86400000]);
 }
 
-/* ---- QR scans ---- */
-function countScan(string $id): ?string {
-    $c = one('SELECT checkout_url FROM campaigns WHERE id = ?', [$id]);
-    if (!$c || !webLink($c['checkout_url'])) return null;
-    // Link previews in chat apps open the address too. Only people are counted.
-    if (!preg_match('/bot|crawl|spider|preview|facebookexternalhit|whatsapp\/|slurp|curl|wget|python-requests/i', $_SERVER['HTTP_USER_AGENT'] ?? 'bot')) {
-        try { q('INSERT INTO scans (campaign_id, day, hour, n) VALUES (?, ?, ?, 1) ON DUPLICATE KEY UPDATE n = n + 1', [$id, date('Y-m-d'), (int) date('G')]); } catch (PDOException) { /* the person still reaches the page */ }
-    }
-    return $c['checkout_url'];
+/* ---- QR codes and scans ---- */
+const CODE_KINDS = ['link', 'whatsapp', 'call', 'map', 'text'];
+function codes(): array {
+    return array_map(fn($c) => ['id' => $c['id'], 'name' => $c['name'], 'kind' => $c['kind'], 'fields' => (object) (json_decode($c['fields'], true) ?: []), 'target' => $c['target'], 'createdAt' => (int) $c['created_at'], 'scans' => (int) $c['scans']],
+        q('SELECT * FROM codes ORDER BY created_at DESC, id')->fetchAll());
+}
+/** The newest scans of campaign codes and other codes together. */
+function recentScans(): array { return array_map(fn($s) => ['id' => (int) $s['id'], 'codeId' => $s['code_id'], 'at' => (int) $s['at'], 'device' => $s['device'], 'videoId' => $s['video_id'], 'tabletId' => $s['tablet_id']], q('SELECT * FROM scan_log ORDER BY at DESC, id DESC LIMIT 50')->fetchAll()); }
+function lastScans(): object { return (object) array_map('intval', q('SELECT code_id, MAX(at) FROM scan_log GROUP BY code_id')->fetchAll(PDO::FETCH_KEY_PAIR)); }
+/** Scans of each ad: campaign id, then video id, then the count. Codes on paper name no ad, so these can add up to less than the campaign's scans. */
+function adScans(?string $campaign = null): object {
+    $o = [];
+    foreach (q("SELECT code_id, video_id, COUNT(*) n FROM scan_log WHERE video_id <> ''" . ($campaign === null ? '' : ' AND code_id = ?') . ' GROUP BY code_id, video_id', $campaign === null ? [] : [$campaign]) as $r) $o[$r['code_id']][$r['video_id']] = (int) $r['n'];
+    return (object) $o;
+}
+/** Checks a whole code. The panel always sends every field of it. */
+function codeCols(array $b): array {
+    $name = text($b['name'] ?? '', 81); $kind = text($b['kind'] ?? '', 10); $target = text($b['target'] ?? '', 2001); $fields = [];
+    if ($name === '' || mb_strlen($name) > 80) fail(422, 'Enter a name of up to 80 characters.');
+    if (!in_array($kind, CODE_KINDS, true)) fail(422, 'Choose what the code should open.');
+    $good = match ($kind) { 'call' => (bool) preg_match('/^tel:\+\d{10,15}$/', $target), 'text' => $target !== '' && mb_strlen($target) <= 300, default => webLink($target) };
+    if (!$good) fail(422, 'The details of this code are not complete.');
+    foreach (is_array($b['fields'] ?? null) ? array_slice($b['fields'], 0, 8) : [] as $k => $v) $fields[text((string) $k, 20)] = text($v, 2000);
+    return ['name' => $name, 'kind' => $kind, 'target' => $target, 'fields' => json_encode((object) $fields, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)];
+}
+/** A short id keeps the printed code coarse, so it scans from further away. */
+function newCodeId(): string {
+    $abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+    do { $id = ''; for ($i = 0; $i < 8; $i++) $id .= $abc[random_int(0, 30)]; } while (one('SELECT id FROM codes WHERE id = ? UNION SELECT id FROM campaigns WHERE id = ?', [$id, $id]));
+    return $id;
+}
+/** What a scanned code opens, or null when it is not in use. */
+function scanTarget(string $id): ?array {
+    $c = one('SELECT name, checkout_url FROM campaigns WHERE id = ?', [$id]);
+    if ($c) return webLink($c['checkout_url']) ? ['url' => $c['checkout_url'], 'kind' => 'campaign', 'name' => $c['name']] : null;
+    $c = one('SELECT name, kind, target FROM codes WHERE id = ?', [$id]);
+    return $c ? ['url' => $c['target'], 'kind' => $c['kind'], 'name' => $c['name']] : null;
+}
+/** Counts one scan and gives what it opens. Only the time and the kind of phone are kept, nothing about the person. */
+function countScan(string $id): ?array {
+    $t = scanTarget($id); $ua = $_SERVER['HTTP_USER_AGENT'] ?? 'bot';
+    if (!$t) return null;
+    // Link previews in chat apps open the address too, and browsers may load it early. Only people are counted.
+    if (preg_match('/bot|crawl|spider|preview|facebookexternalhit|whatsapp\/|slurp|curl|wget|python-requests/i', $ua) || str_contains(strtolower($_SERVER['HTTP_SEC_PURPOSE'] ?? ''), 'prefetch')) return $t;
+    $device = preg_match('/iPhone|iPod/', $ua) ? 'iPhone' : (str_contains($ua, 'iPad') ? 'iPad' : (str_contains($ua, 'Android') ? 'Android' : 'Computer'));
+    // A code on a tablet's screen also says which ad was showing and where. Anything else in the address is ignored.
+    $ad = is_string($_GET['a'] ?? null) && preg_match('/^v[0-9a-f]{8}$/', $_GET['a']) ? $_GET['a'] : ''; $tablet = is_string($_GET['t'] ?? null) && validId($_GET['t']) && one('SELECT id FROM tablets WHERE id = ?', [$_GET['t']]) ? $_GET['t'] : '';
+    try {
+        atomic(function () use ($id, $t, $device, $ad, $tablet) {
+            if ($t['kind'] === 'campaign') q('INSERT INTO scans (campaign_id, day, hour, n) VALUES (?, ?, ?, 1) ON DUPLICATE KEY UPDATE n = n + 1', [$id, date('Y-m-d'), (int) date('G')]);
+            else q('UPDATE codes SET scans = scans + 1 WHERE id = ?', [$id]);
+            q('INSERT INTO scan_log (code_id, at, device, video_id, tablet_id) VALUES (?, ?, ?, ?, ?)', [$id, now(), $device, $t['kind'] === 'campaign' ? $ad : '', $tablet]);
+        });
+    } catch (PDOException $e) { error_log('Qwick Ads scan: ' . $e->getMessage()); /* the person still reaches the page */ }
+    return $t;
 }
 
 /* ---- routes ---- */
@@ -349,7 +395,10 @@ function route(string $m, string $path): mixed {
             if ($c['end_date'] <= now()) fail(422, 'The campaign would end in the past.');
             q('INSERT INTO campaigns (' . implode(', ', array_keys($c)) . ') VALUES (' . implode(', ', array_fill(0, count($c), '?')) . ')', array_values($c)); return null;
         case 'PATCH campaigns/*': admin(); atomic(function () use ($id) { mustExist('campaigns', $id); update('campaigns', campaignCols(body()), $id); }); return null;
-        case 'DELETE campaigns/*': admin(); if (!q('DELETE FROM campaigns WHERE id = ?', [$id])->rowCount()) fail(404, GONE); return null;
+        case 'DELETE campaigns/*': admin(); if (!q('DELETE FROM campaigns WHERE id = ?', [$id])->rowCount()) fail(404, GONE); q('DELETE FROM scan_log WHERE code_id = ?', [$id]); return null;
+        case 'POST codes': admin(); $c = codeCols(body()) + ['id' => newCodeId(), 'created_at' => now()]; q('INSERT INTO codes (' . implode(', ', array_keys($c)) . ') VALUES (?, ?, ?, ?, ?, ?)', array_values($c)); return $c['id'];
+        case 'PATCH codes/*': admin(); atomic(function () use ($id) { mustExist('codes', $id); update('codes', codeCols(body()), $id); }); return null;
+        case 'DELETE codes/*': admin(); if (!q('DELETE FROM codes WHERE id = ?', [$id])->rowCount()) fail(404, GONE); q('DELETE FROM scan_log WHERE code_id = ?', [$id]); return null;
         case 'POST areas':
             admin(); atomic(function () { $new = newId(body()['id'] ?? ''); if ($new === 'all') fail(422, 'The record has no valid id.'); q('INSERT INTO areas (id, name, created_at) VALUES (?, ?, ?)', [$new, areaName(body()['name'] ?? ''), now()]); setAreaTablets($new, body()['devices'] ?? [], false); }); return null;
         case 'PATCH areas/*':
@@ -375,8 +424,8 @@ function route(string $m, string $path): mixed {
             $row = one('SELECT * FROM campaigns WHERE id = ?', [$id]) ?? fail(404, 'Report not found.'); $c = campaignOut($row); $all = $c['areaIds'] === ['all'];
             $areas = $all ? [] : array_values(array_filter(areas(), fn($a) => in_array($a['id'], $c['areaIds'], true))); $mine = array_merge([], ...array_column($areas, 'devices'));
             $devices = array_values(array_filter(tablets(), fn($t) => $all || in_array($t['id'], $mine, true)));
-            return ['campaign' => $c, 'areas' => $areas, 'days' => days($id), 'devices' => array_map(fn($t) => ['id' => $t['id'], 'model' => $t['model'], 'lastSeenAt' => $t['lastSeenAt'], 'lat' => $t['lat'] === null ? null : round($t['lat'], 2), 'lng' => $t['lng'] === null ? null : round($t['lng'], 2)], $devices)];
-        case 'POST scan/*': return ['url' => countScan($id)];
+            return ['campaign' => $c, 'areas' => $areas, 'days' => days($id), 'adScans' => adScans($id)->{$id} ?? (object) [], 'devices' => array_map(fn($t) => ['id' => $t['id'], 'model' => $t['model'], 'lastSeenAt' => $t['lastSeenAt'], 'lat' => $t['lat'] === null ? null : round($t['lat'], 2), 'lng' => $t['lng'] === null ? null : round($t['lng'], 2)], $devices)];
+        case 'POST scan/*': return countScan($id) ?? ['url' => null];
 
         /* the app on the tablet */
         case 'POST tablet/*' . (isset($p[2]) ? '/' . $p[2] : ''):
@@ -408,11 +457,11 @@ header_remove('X-Powered-By');
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 try {
     if (preg_match('#^/q/([^/]+)/?$#', $path, $m)) {
-        // A scanned code: count it and go straight to the brand's page.
-        $url = $_SERVER['REQUEST_METHOD'] === 'GET' ? countScan(rawurldecode($m[1])) : null;
+        // A scanned code: count it and go straight to the brand's page. A phone number or a text has no page of its own, so the panel's page shows it and counts it.
+        $id = rawurldecode($m[1]); $t = $_SERVER['REQUEST_METHOD'] === 'GET' ? scanTarget($id) : null; $page = $t !== null && !webLink($t['url']);
         header('Cache-Control: no-store');
-        if ($url !== null) { header('Location: ' . $url, true, 302); exit; }
-        http_response_code(404); header('Content-Type: text/html; charset=utf-8'); readfile(dirname(__DIR__) . '/index.html'); exit; // the panel shows "no longer in use"
+        if ($t !== null && !$page) { countScan($id); header('Location: ' . $t['url'], true, 302); exit; }
+        http_response_code($page ? 200 : 404); header('Content-Type: text/html; charset=utf-8'); readfile(dirname(__DIR__) . '/index.html'); exit; // the panel shows "no longer in use"
     }
     $r = route($_SERVER['REQUEST_METHOD'], preg_replace('#^/api#', '', $path));
     // A save from the panel brings the new data back with it, so every page can show it without asking again.
