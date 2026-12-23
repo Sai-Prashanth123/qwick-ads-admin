@@ -25,23 +25,8 @@ export function Login() {
         <div className="field"><label className="label" htmlFor="pw">Password</label><div className="pw"><input id="pw" type={show ? "text" : "password"} autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} /><button type="button" className="icon-btn" aria-label={show ? "Hide password" : "Show password"} onClick={() => setShow(!show)}>{show ? <EyeOff /> : <Eye />}</button></div></div>
         {err && <p className="err" role="alert">{err}</p>}
         <button className="btn btn-primary" disabled={busy}>{busy ? "Signing in" : "Sign in"}</button>
-        {source.openDemo && <><button type="button" className="btn" onClick={() => source.openDemo!()}>Open demo</button><p className="hint">The demo uses made-up data and needs no account.</p></>}
-      </form><p className="hint">Trouble signing in? <a href="mailto:support@cabspromo.com">support@cabspromo.com</a></p></main>
-    <div className="login-art" aria-hidden><SeatBack /></div>
+        {source.openDemo && <div className="login-demo"><button type="button" className="btn" onClick={() => source.openDemo!()}>Open demo</button><p className="hint">The demo uses made-up data and needs no account.</p></div>}
+      </form><p className="hint login-help">Trouble signing in? <a href="mailto:support@cabspromo.com">support@cabspromo.com</a></p></main>
+    <div className="login-art" aria-hidden><img src="/login-cab.webp" alt="" width="1920" height="2000" /></div>
   </div>;
 }
-
-/** The view a passenger has: a tablet fixed to the back of the front seat. */
-const SeatBack = () => <svg viewBox="0 0 660 780" fill="none">
-  <path d="M242 214v-62M418 214v-62" stroke="#8d98a5" strokeWidth="13" />
-  <rect x="176" y="18" width="308" height="146" rx="52" fill="#1b2836" /><path d="M206 74c40-18 208-18 248 0" stroke="#33424f" strokeWidth="3" />
-  <path d="M96 780V330c0-84 46-132 128-132h212c82 0 128 48 128 132v450z" fill="#1b2836" />
-  <path d="M136 780V346c0-66 32-104 96-104h196c64 0 96 38 96 104v434" stroke="#33424f" strokeWidth="3" />
-  <path d="M150 690h360v90H150z" fill="#142030" /><path d="M150 690h360" stroke="#33424f" strokeWidth="3" />
-  <rect x="122" y="316" width="416" height="276" rx="22" fill="#05090d" /><rect x="140" y="334" width="380" height="240" rx="7" fill="#fff" />
-  <circle cx="131" cy="454" r="2.5" fill="#33424f" />
-  <image href="/logo.png" x="164" y="356" width="76" height="54" />
-  <text x="164" y="462" fill="#0b1622" fontSize="33" fontWeight="650" letterSpacing="-1">Smart screens.</text>
-  <text x="164" y="501" fill="#0b1622" fontSize="33" fontWeight="650" letterSpacing="-1">Powerful impact.</text>
-  <path d="M164 544h332" stroke="#e1e5ea" strokeWidth="5" strokeLinecap="round" /><path d="M164 544h146" stroke="#5b18c9" strokeWidth="5" strokeLinecap="round" />
-</svg>;
