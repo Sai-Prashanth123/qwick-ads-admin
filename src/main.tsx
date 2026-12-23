@@ -4,6 +4,7 @@ import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
 import { Brand, Shell } from "./components/Shell";
+import { addPopover } from "./lib/popover";
 import { StoreProvider } from "./lib/store";
 import { Analytics } from "./pages/Analytics";
 import { Areas } from "./pages/Areas";
@@ -16,6 +17,10 @@ import { CampaignReport, PublicReport } from "./pages/Report";
 import { Scan } from "./pages/Scan";
 import { Settings } from "./pages/Settings";
 import { Tablets } from "./pages/Tablets";
+
+addPopover();
+// When the on-screen keyboard opens it takes half of the page. The field being typed in stays in view.
+addEventListener("resize", () => { const el = document.activeElement; if (el?.matches("input, textarea")) setTimeout(() => el.scrollIntoView({ block: "center" }), 350); });
 
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
