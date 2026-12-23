@@ -48,7 +48,7 @@ export function Shell() {
       <aside className={nav ? "side open" : "side"}>
         <div className="side-top"><Link to="/" aria-label="Qwick Ads dashboard"><Brand /></Link><button className="icon-btn only-small" onClick={() => setNav(false)} aria-label="Close menu"><X /></button></div>
         <nav aria-label="Main">{NAV.map(({ to, label, icon: Icon }) => <NavLink key={to} to={to} end={to === "/"}><Icon />{label}</NavLink>)}</nav>
-        <p className="side-help">Need help?<br /><a href="mailto:support@cabspromo.com">support@cabspromo.com</a></p>
+        <p className="side-help"><a href="/qr" target="_blank" rel="noreferrer">QR code maker</a><br />Need help?<br /><a href="mailto:support@cabspromo.com">support@cabspromo.com</a></p>
         <div className="side-theme"><ThemeSwitch /></div>
         <div className="side-user"><span className="avatar" aria-hidden>{user[0].toUpperCase()}</span><span className="who" title={user}>{user}</span></div>
         <button className="side-out" onClick={() => { source.signOut().catch((e) => toast(messageOf(e), true)); }}><LogOut />Sign out</button>

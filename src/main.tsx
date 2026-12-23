@@ -4,14 +4,15 @@ import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
 import { Brand, Shell } from "./components/Shell";
-import { configError } from "./lib/source";
 import { StoreProvider } from "./lib/store";
 import { Analytics } from "./pages/Analytics";
 import { Areas } from "./pages/Areas";
 import { Campaigns } from "./pages/Campaigns";
 import { Dashboard } from "./pages/Dashboard";
 import { Login } from "./pages/Login";
+import { QrMaker } from "./pages/QrMaker";
 import { CampaignReport, PublicReport } from "./pages/Report";
+import { Scan } from "./pages/Scan";
 import { Settings } from "./pages/Settings";
 import { Tablets } from "./pages/Tablets";
 
@@ -28,10 +29,11 @@ const NotFound = () => <div className="empty"><h3>There is no page here</h3><p>T
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode><Boundary>
-    {configError ? <div className="public"><Brand /><div className="empty" style={{ marginTop: 28 }} role="alert"><h3>The live database is not set up</h3><p>{configError}</p></div></div> : (
       <BrowserRouter><StoreProvider><Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/report/:id" element={<PublicReport />} />
+        <Route path="/q/:id" element={<Scan />} />
+        <Route path="/qr" element={<QrMaker />} />
         <Route element={<Shell />}>
           <Route index element={<Dashboard />} />
           <Route path="campaigns" element={<Campaigns />} />
@@ -43,6 +45,5 @@ createRoot(document.getElementById("root")!).render(
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes></StoreProvider></BrowserRouter>
-    )}
   </Boundary></StrictMode>,
 );

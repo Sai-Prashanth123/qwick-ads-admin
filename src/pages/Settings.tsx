@@ -1,8 +1,9 @@
-import { Download, RotateCcw } from "lucide-react";
+import { Download, KeyRound, Plus, RotateCcw } from "lucide-react";
 import { ThemeSwitch } from "../components/Shell";
-import { Pick } from "../components/ui";
-import { dateKey, download, plural } from "../lib/domain";
-import { source } from "../lib/source";
+import { useCallback, useEffect, useState } from "react";
+import { Dialog, Field, Pick } from "../components/ui";
+import { dateKey, download, fmtDate, plural } from "../lib/domain";
+import { source, type Admin } from "../lib/source";
 import { messageOf, useData, useStore } from "../lib/store";
 
 export function Settings() {
@@ -14,8 +15,35 @@ export function Settings() {
       <label className="field"><span className="label">Campaigns open as</span><Pick label="Campaigns open as" value={prefs.view} onChange={(v) => setPrefs({ view: v as "table" | "grid" })} options={[["table", "Table"], ["grid", "Grid"]]} /></label>
       <label className="field"><span className="label">Rows per page</span><Pick label="Rows per page" value={String(prefs.rows)} onChange={(v) => setPrefs({ rows: Number(v) })} options={[["10", "10"], ["20", "20"], ["50", "50"]]} /></label></div></section>
     <section className="setting"><div><h2>Account</h2></div><div><p className="name" style={{ color: "var(--ink)", marginBottom: 12 }}>{user}</p><button className="btn" onClick={() => { source.signOut().catch((e) => toast(messageOf(e), true)); }}>Sign out</button></div></section>
+    {source.admins && <Admins api={source.admins} />}
     <section className="setting"><div><h2>Data source</h2></div><div><p className="name" style={{ color: "var(--ink)" }}>{demo ? "Demo data" : "Live database"}</p><p>{demo ? "These tablets and campaigns are made up and kept in this browser. Nothing you do here reaches a real cab." : "Changes here reach the tablets in cabs."}</p>
       {demo && <button className="btn" style={{ marginTop: 14 }} onClick={async () => { if (await confirm({ title: "Reset demo data?", body: "Your changes are replaced with the original demo tablets, areas and campaigns.", action: "Reset demo data", danger: true })) void run(async () => source.reset?.(), "Demo data reset"); }}><RotateCcw />Reset demo data</button>}</div></section>
     <section className="setting"><div><h2>Backup</h2><p>One JSON file with everything in the panel.</p></div><div><p style={{ marginBottom: 12 }}>{plural(data.tablets.length, "tablet")}, {plural(data.areas.length, "area")} and {plural(data.campaigns.length, "campaign")}.</p><button className="btn" onClick={() => download(`qwick-ads-${dateKey()}.json`, JSON.stringify(data, null, 2), "application/json")}><Download />Download backup</button></div></section></div>
   </>;
+}
+
+type Api = NonNullable<typeof source.admins>;
+/** Who can sign in to the panel. */
+function Admins({ api }: { api: Api }) {
+  const { user, confirm, run, toast } = useStore(), [list, setList] = useState<Admin[] | null>(null), [open, setOpen] = useState<"add" | "password" | null>(null);
+  const load = useCallback(() => { api.list().then(setList, (e) => toast(messageOf(e), true)); }, [api, toast]);
+  useEffect(load, [load]);
+  return <section className="setting"><div><h2>Panel admins</h2><p>Everyone here can change campaigns, areas and tablets.</p></div><div style={{ maxWidth: 520 }}>
+    <ul className="rows">{list?.map((a) => <li key={a.id}><div><span className="name">{a.email}</span>{a.email === user && <span className="muted"> (you)</span>}<p>Added {fmtDate(a.createdAt)}</p></div>{a.email !== user && <button className="btn" onClick={async () => { if (await confirm({ title: `Remove ${a.email}?`, body: "They are signed out and can no longer open the panel.", action: "Remove admin", danger: true }) && await run(() => api.remove(a.id), "Admin removed")) load(); }}>Remove</button>}</li>)}</ul>
+    <div className="filters" style={{ margin: "14px 0 0" }}><button className="btn" onClick={() => setOpen("add")}><Plus />Add admin</button><button className="btn" onClick={() => setOpen("password")}><KeyRound />Change my password</button></div>
+    {open && <AccountForm kind={open} api={api} onClose={(done) => { setOpen(null); if (done) load(); }} />}</div></section>;
+}
+function AccountForm({ kind, api, onClose }: { kind: "add" | "password"; api: Api; onClose(done?: boolean): void }) {
+  const { toast } = useStore(), add = kind === "add", [first, setFirst] = useState(""), [pw, setPw] = useState(""), [err, setErr] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  return <Dialog title={add ? "Add an admin" : "Change my password"} onClose={() => onClose()} footer={<><button className="btn" onClick={() => onClose()}>Cancel</button><button className="btn btn-primary" form="account" disabled={busy}>{add ? "Add admin" : "Change password"}</button></>}>
+    <form id="account" className="stack" noValidate onSubmit={async (e) => {
+      e.preventDefault(); if (busy) return;
+      if (!first.trim()) return setErr(add ? "Enter their email address." : "Enter your current password."); if (pw.length < 10) return setErr("Use a password of at least 10 characters.");
+      setBusy(true); setErr(null);
+      try { await (add ? api.add(first.trim(), pw) : api.password(first, pw)); toast(add ? "Admin added" : "Password changed. Your other devices are signed out."); onClose(true); } catch (x) { setErr(messageOf(x)); setBusy(false); }
+    }}>
+      <Field label={add ? "Email" : "Current password"}><input autoFocus type={add ? "email" : "password"} autoComplete={add ? "off" : "current-password"} value={first} onChange={(e) => setFirst(e.target.value)} /></Field>
+      <Field label={add ? "First password" : "New password"} hint={add ? "At least 10 characters. Tell them in person or by phone, and ask them to change it." : "At least 10 characters."}><input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
+      {err && <p className="err" role="alert">{err}</p>}
+    </form></Dialog>;
 }

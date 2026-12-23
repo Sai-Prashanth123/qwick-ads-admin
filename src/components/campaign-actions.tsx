@@ -1,16 +1,17 @@
-import { CalendarPlus, Copy, FileChartColumn, Pause, Pencil, Play, Trash2 } from "lucide-react";
+import { CalendarPlus, Copy, FileChartColumn, Pause, Pencil, Play, QrCode, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { fmt, newCampaign, hasTarget, statusOf, UNITS, type Campaign } from "../lib/domain";
 import { source } from "../lib/source";
 import { useStore } from "../lib/store";
 import { CampaignForm, ExtendForm } from "./forms";
+import { QrDialog } from "./qr";
 import type { MenuItem } from "./ui";
 
 /** Everything that can be done to a campaign, shared by the list and its report. */
 export function useCampaignActions(afterDelete?: () => void): { items(c: Campaign, inReport?: boolean): MenuItem[]; edit(c: Campaign): void; dialogs: ReactNode } {
   const { run, confirm } = useStore(), go = useNavigate();
-  const [editing, setEditing] = useState<Campaign | null>(null), [extending, setExtending] = useState<Campaign | null>(null);
+  const [editing, setEditing] = useState<Campaign | null>(null), [extending, setExtending] = useState<Campaign | null>(null), [code, setCode] = useState<Campaign | null>(null);
   const items = (c: Campaign, inReport?: boolean): MenuItem[] => {
     const ended = statusOf(c) === "Expired";
     return [
@@ -19,17 +20,18 @@ export function useCampaignActions(afterDelete?: () => void): { items(c: Campaig
         ? { label: "Pause", icon: Pause, disabled: ended ? "Already ended" : null, onClick: () => void run(() => source.patchCampaign(c.id, { isActive: false }), "Campaign paused") }
         : { label: "Resume", icon: Play, disabled: ended ? "Extend it first" : null, onClick: () => void run(() => source.patchCampaign(c.id, { isActive: true }), "Campaign resumed") },
       { label: "Extend", icon: CalendarPlus, disabled: c.endDate ? null : "Has no end date", onClick: () => setExtending(c) },
+      { label: "QR code", icon: QrCode, disabled: c.checkoutUrl ? null : "Add a campaign link first", onClick: () => setCode(c) },
       { label: "Duplicate", icon: Copy, onClick: async () => {
-        if (!await confirm({ title: `Duplicate ${c.name}?`, action: "Duplicate campaign", body: `The copy uses the same videos, areas and ${c.durationValue} ${c.durationValue === 1 ? c.durationUnit.slice(0, -1) : c.durationUnit} duration. It starts paused with no plays, so you can check it before it runs.` })) return;
+        if (!await confirm({ title: `Duplicate ${c.name}?`, action: "Duplicate campaign", body: `The copy uses the same videos, link, areas and ${c.durationValue} ${c.durationValue === 1 ? c.durationUnit.slice(0, -1) : c.durationUnit} duration. It starts paused with no plays, so you can check it before it runs.` })) return;
         const unit = UNITS.includes(c.durationUnit) ? c.durationUnit : "hours";
-        const copy = { ...newCampaign({ name: `${c.name} copy`.slice(0, 80), videoUrls: c.videoUrls, areaIds: c.areaIds, durationValue: c.durationValue, durationUnit: unit, target: hasTarget(c.targetViews) ? c.targetViews : null }), isActive: false };
+        const copy = { ...newCampaign({ name: `${c.name} copy`.slice(0, 80), videoUrls: c.videoUrls, areaIds: c.areaIds, durationValue: c.durationValue, durationUnit: unit, target: hasTarget(c.targetViews) ? c.targetViews : null, link: c.checkoutUrl }), isActive: false };
         void run(() => source.addCampaign(copy), "Campaign duplicated, paused");
       } },
       { label: "Delete", icon: Trash2, danger: true, onClick: async () => {
-        if (await confirm({ title: `Delete ${c.name}?`, action: "Delete campaign", danger: true, body: `Its record of ${fmt(c.totalViews)} plays is deleted and the client's report link stops working. This cannot be undone.` })
+        if (await confirm({ title: `Delete ${c.name}?`, action: "Delete campaign", danger: true, body: `Its record of ${fmt(c.totalViews)} plays is deleted. The client's report link${c.checkoutUrl ? " and the campaign's QR code stop" : " stops"} working. This cannot be undone.` })
           && await run(() => source.deleteCampaign(c.id), "Campaign deleted")) afterDelete?.();
       } },
     ];
   };
-  return { items, edit: setEditing, dialogs: <>{editing && <CampaignForm campaign={editing} onClose={() => setEditing(null)} />}{extending && <ExtendForm campaign={extending} onClose={() => setExtending(null)} />}</> };
+  return { items, edit: setEditing, dialogs: <>{editing && <CampaignForm campaign={editing} onClose={() => setEditing(null)} />}{extending && <ExtendForm campaign={extending} onClose={() => setExtending(null)} />}{code && <QrDialog campaign={code} onClose={() => setCode(null)} />}</> };
 }

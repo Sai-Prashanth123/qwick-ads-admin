@@ -1,0 +1,117 @@
+// End-to-end checks of the API against a real PHP and MariaDB server. Run with: npm run test:api
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+const BASE = process.env.API ?? "http://127.0.0.1:5280";
+let cookie = "", passed = 0;
+async function call(method, path, body, { headers = {}, raw, jar = true } = {}) {
+  const r = await fetch(`${BASE}${path.startsWith("/") ? path : `/api/${path}`}`, { method, redirect: "manual", headers: { "X-Qwick": "1", "Content-Type": "application/json", ...(jar && cookie ? { Cookie: cookie } : {}), ...headers }, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)) });
+  const text = await r.text(); let data; try { data = JSON.parse(text); } catch { data = text; }
+  return { status: r.status, data, headers: r.headers };
+}
+const test = async (name, fn) => { try { await fn(); passed++; console.log(`ok   ${name}`); } catch (e) { console.log(`FAIL ${name}\n     ${e.message.split("\n").slice(0, 6).join("\n     ")}`); process.exitCode = 1; } };
+const ok = async (...a) => { const r = await call(...a); assert.equal(r.status, 200, `${a[0]} ${a[1]}: ${r.status} ${JSON.stringify(r.data).slice(0, 200)}`); return r.data; };
+const refused = async (status, ...a) => { const r = await call(...a); assert.equal(r.status, status, `${a[0]} ${a[1]}: ${r.status} ${JSON.stringify(r.data).slice(0, 200)}`); return r; };
+const pw = randomUUID(), HOUR = 3600e3, DAY = 24 * HOUR;
+const camp = (o = {}) => ({ id: randomUUID(), name: "Test", videoUrls: ["https://x.in/a.mp4", "https://x.in/b.mp4"], areaIds: ["all"], checkoutUrl: "https://brand.in/menu?a=1&b=2", durationValue: 1, durationUnit: "weeks", targetViews: 999999999, endDate: Date.now() + 7 * DAY, isActive: true, ...o });
+const signIn = async (email, password) => { const r = await call("POST", "login", { email, password }, { jar: false }); if (r.status === 200) cookie = r.headers.get("set-cookie").split(";")[0]; return r; };
+
+await test("everything private is closed before signing in", async () => {
+  for (const [m, p] of [["GET", "data"], ["GET", "tablets"], ["GET", "admins"], ["POST", "campaigns"], ["PATCH", "campaigns/x"], ["DELETE", "campaigns/x"], ["POST", "areas"], ["DELETE", "areas/x"], ["POST", "tablets"], ["POST", "tablets/x/code"], ["DELETE", "tablets/x"], ["POST", "password"], ["POST", "admins"], ["DELETE", "admins/1"]]) await refused(401, m, p, m === "GET" ? undefined : {});
+});
+await test("setup needs the code, a strong password, and works once", async () => {
+  assert.equal((await ok("GET", "session")).needsSetup, true);
+  await refused(403, "POST", "setup", { code: "wrong", email: "a@test.in", password: pw });
+  await refused(422, "POST", "setup", { code: "LOCAL-TEST", email: "a@test.in", password: "short" });
+  await refused(422, "POST", "setup", { code: "LOCAL-TEST", email: "nope", password: pw });
+  const r = await call("POST", "setup", { code: "local-test", email: "A@Test.in", password: pw }); assert.equal(r.status, 200);
+  const c = r.headers.get("set-cookie"); assert.match(c, /HttpOnly/i); assert.match(c, /SameSite=Strict/i); cookie = c.split(";")[0];
+  await refused(409, "POST", "setup", { code: "LOCAL-TEST", email: "b@test.in", password: pw });
+  assert.deepEqual(await ok("GET", "session"), { email: "a@test.in", needsSetup: false });
+});
+await test("requests from other websites are refused", async () => { await refused(403, "POST", "areas", { id: "x", name: "X" }, { headers: { "X-Qwick": "" } }); });
+await test("bad input gives a clear answer, never a crash", async () => {
+  await refused(400, "POST", "campaigns", undefined, { raw: "{oops" });
+  for (const o of [{ name: "" }, { name: "x".repeat(81) }, { videoUrls: [] }, { videoUrls: ["javascript:alert(1)"] }, { videoUrls: "x" }, { areaIds: ["gone"] }, { areaIds: [] }, { checkoutUrl: "javascript:alert(1)" }, { checkoutUrl: "https://a b.in" }, { durationValue: 0 }, { durationValue: "5" }, { durationUnit: "years" }, { targetViews: -1 }, { endDate: 5 }, { id: "../x" }, { id: "" }]) await refused(422, "POST", "campaigns", camp(o));
+  await refused(404, "GET", "nothing"); await refused(404, "GET", "data/x/y/z"); await refused(404, "PATCH", "campaigns/none", { name: "x" });
+});
+let key = "", c1, area = "a-1";
+await test("tablet: add, pair once, wrong codes refused", async () => {
+  await refused(422, "POST", "tablets", { id: "has space" });
+  const p = await ok("POST", "tablets", { id: "hyd-cab-1" }); assert.match(p.code, /^[A-HJ-NP-Z2-9]{8}$/);
+  await refused(409, "POST", "tablets", { id: "hyd-cab-1" });
+  await refused(403, "POST", "tablet/pair", { id: "hyd-cab-1", code: "WRONGONE" }, { jar: false });
+  const r = await ok("POST", "tablet/pair", { id: "hyd-cab-1", code: `${p.code.slice(0, 4)} ${p.code.slice(4).toLowerCase()}`, status: { model: "Lenovo Tab M8" } }, { jar: false }); key = r.key; assert.equal(key.length, 64);
+  await refused(403, "POST", "tablet/pair", { id: "hyd-cab-1", code: p.code }, { jar: false });
+  await refused(401, "POST", "tablet/sync", {}, { jar: false }); await refused(401, "POST", "tablet/sync", {}, { jar: false, headers: { "X-Tablet-Key": "x".repeat(64) } });
+  await ok("POST", "tablets", { id: "blr-cab-2" });
+});
+const sync = (b = {}, k = key) => ok("POST", "tablet/sync", b, { jar: false, headers: { "X-Tablet-Key": k } });
+await test("a tablet key cannot open the panel", async () => { await refused(401, "GET", "data", undefined, { jar: false, headers: { "X-Tablet-Key": key } }); });
+await test("areas: create, rename, no duplicates, unknown tablets ignored", async () => {
+  await ok("POST", "areas", { id: area, name: "HITEC City", devices: ["hyd-cab-1", "ghost"] }); await refused(409, "POST", "areas", { id: "a-2", name: "hitec city" });
+  await ok("PATCH", `areas/${area}`, { name: "Gachibowli" }); await ok("POST", "areas", { id: "a-2", name: "Kora", devices: [] }); await ok("POST", "areas/a-2/tablets", { ids: ["blr-cab-2", "blr-cab-2"] });
+  assert.deepEqual((await ok("GET", "data")).areas, [{ id: area, name: "Gachibowli", devices: ["hyd-cab-1"] }, { id: "a-2", name: "Kora", devices: ["blr-cab-2"] }]);
+});
+await test("campaign link is saved, kept on other edits, changed and cleared", async () => {
+  c1 = camp({ areaIds: [area], name: "दिवाली <b>offer</b>" }); await ok("POST", "campaigns", c1); const read = async () => (await ok("GET", "data")).campaigns.find((c) => c.id === c1.id);
+  assert.equal((await read()).checkoutUrl, c1.checkoutUrl); assert.equal((await read()).name, c1.name);
+  await ok("PATCH", `campaigns/${c1.id}`, { name: "New name" }); assert.equal((await read()).checkoutUrl, c1.checkoutUrl);
+  await ok("PATCH", `campaigns/${c1.id}`, { checkoutUrl: "" }); assert.equal((await read()).checkoutUrl, "");
+  await ok("PATCH", `campaigns/${c1.id}`, { checkoutUrl: c1.checkoutUrl }); await ok("PATCH", `campaigns/${c1.id}`, { checkoutUrl: c1.checkoutUrl });
+  await refused(409, "DELETE", `areas/${area}`);
+});
+let list;
+await test("heartbeat: status, position and playlist", async () => {
+  list = await sync({ status: { model: "Lenovo Tab M8", androidVersion: "11", appVersion: "2.0.1", network: "4G", battery: 81.4, charging: true, lat: 17.44831, lng: 78.37414, locationAt: Date.now() } });
+  assert.equal(list.playlist.length, 1); assert.deepEqual(list.playlist[0].videos[0], { id: list.playlist[0].videos[0].id, url: "https://x.in/a.mp4" }); assert.match(list.playlist[0].scanUrl, /\/q\//);
+  const t = (await ok("GET", "tablets")).find((x) => x.id === "hyd-cab-1"); assert.equal(t.battery, 81); assert.equal(t.charging, true); assert.equal(t.lat, 17.44831); assert.ok(Date.now() - t.lastSeenAt < 5000);
+  assert.equal((await sync({ version: list.version })).playlist, null);
+  await sync({ status: { battery: 900, lat: 500, lng: 1, model: 5 } }); const u = (await ok("GET", "tablets")).find((x) => x.id === "hyd-cab-1"); assert.equal(u.battery, 81); assert.equal(u.lat, 17.44831);
+});
+await test("video ids match the panel's", () => { let h = 0x811c9dc5; for (const b of new TextEncoder().encode("https://x.in/a.mp4")) h = Math.imul(h ^ b, 0x01000193) >>> 0; assert.equal(list.playlist[0].videos[0].id, `v${h.toString(16).padStart(8, "0")}`); });
+const mine = async () => { const d = await ok("GET", "data"); return { c: d.campaigns.find((c) => c.id === c1.id), days: d.days.filter((x) => x.campaignId === c1.id), t: d.tablets.find((t) => t.id === "hyd-cab-1") }; };
+await test("plays: counted by video and hour, and never twice", async () => {
+  const [a, b] = list.playlist[0].videos.map((v) => v.id), at = Date.now(), batch = { batchId: "b1", plays: [{ campaignId: c1.id, videoId: a, at, count: 3 }, { campaignId: c1.id, videoId: b, at }, { campaignId: c1.id, videoId: "junk", at }, { campaignId: "gone", videoId: a, at }, { campaignId: c1.id, videoId: a, at: at - DAY, count: 2 }, { campaignId: c1.id, videoId: a, at, count: -5 }, null] };
+  assert.equal((await sync(batch)).counted, 7); assert.equal((await sync(batch)).counted, 0);
+  const { c, days, t } = await mine(); assert.equal(c.totalViews, 7); assert.equal(days.length, 2); assert.deepEqual(days[1].videos, { [a]: 3, [b]: 1 }); assert.equal(days[1].plays, 5); assert.equal(days[1].hours.reduce((x, y) => x + y), 5); assert.equal(t.todayViews, 5);
+  await refused(422, "POST", "tablet/sync", { plays: [{ campaignId: c1.id }] }, { jar: false, headers: { "X-Tablet-Key": key } });
+});
+await test("twenty tablets reporting at once lose nothing", async () => {
+  const rs = await Promise.all(Array.from({ length: 20 }, (_, i) => sync({ batchId: `p${i}`, plays: [{ campaignId: c1.id, videoId: list.playlist[0].videos[i % 2].id, at: Date.now(), count: 5 }] }))); assert.equal(rs.reduce((n, r) => n + r.counted, 0), 100);
+  const { c, days } = await mine(); assert.equal(c.totalViews, 107); assert.equal(days.reduce((n, d) => n + d.plays, 0), 107);
+});
+await test("editing a campaign never erases plays", async () => { await Promise.all([ok("PATCH", `campaigns/${c1.id}`, { name: "Edited", totalViews: 0, createdAt: 1 }), sync({ batchId: "e1", plays: [{ campaignId: c1.id, at: Date.now() }] })]); assert.equal((await mine()).c.totalViews, 108); });
+await test("QR scan opens the link and is counted; previews are not", async () => {
+  const go = (ua, method = "GET") => call(method, `/q/${c1.id}`, undefined, { jar: false, headers: { "User-Agent": ua } });
+  const r = await go("Mozilla/5.0 (Linux; Android 14)"); assert.equal(r.status, 302); assert.equal(r.headers.get("location"), c1.checkoutUrl); assert.match(r.headers.get("cache-control"), /no-store/);
+  assert.equal((await go("WhatsApp/2.23")).status, 302); await go("Googlebot/2.1"); await go("Mozilla/5.0", "HEAD");
+  const { days } = await mine(); assert.equal(days.reduce((n, d) => n + d.scans, 0), 1); assert.equal(days.at(-1).scanHours.reduce((a, b) => a + b), 1);
+  const none = await call("GET", "/q/nope", undefined, { jar: false }); assert.equal(none.status, 404); assert.match(none.data, /<div id="root">/);
+});
+await test("client report: right tablets, rounded position, nothing private", async () => {
+  const r = await ok("GET", `report/${c1.id}`, undefined, { jar: false }); assert.deepEqual(r.devices.map((d) => d.id), ["hyd-cab-1"]); assert.deepEqual(Object.keys(r.devices[0]).sort(), ["id", "lastSeenAt", "lat", "lng", "model"]); assert.equal(r.devices[0].lat, 17.45); assert.equal(r.campaign.totalViews, 108);
+  await refused(404, "GET", "report/none", undefined, { jar: false });
+});
+await test("paused, finished, moved and deleted ads leave the tablet", async () => {
+  const n = async () => (await sync()).playlist.length; assert.equal(await n(), 1);
+  await ok("PATCH", `campaigns/${c1.id}`, { isActive: false }); assert.equal(await n(), 0); await ok("PATCH", `campaigns/${c1.id}`, { isActive: true, targetViews: 50 }); assert.equal(await n(), 0);
+  await ok("PATCH", `campaigns/${c1.id}`, { targetViews: 999999999, areaIds: ["a-2"] }); assert.equal(await n(), 0); await ok("PATCH", `campaigns/${c1.id}`, { areaIds: ["all"], endDate: Date.now() - 1 }); assert.equal(await n(), 0);
+  await ok("PATCH", `campaigns/${c1.id}`, { endDate: Date.now() + DAY, videoUrls: ["https://x.in/b.mp4"] }); assert.deepEqual((await sync()).playlist[0].videos.map((v) => v.url), ["https://x.in/b.mp4"]);
+  await ok("DELETE", `campaigns/${c1.id}`); assert.equal(await n(), 0); await refused(404, "DELETE", `campaigns/${c1.id}`); assert.equal((await ok("GET", "data")).days.length, 0); await ok("DELETE", `areas/${area}`);
+});
+await test("tablet roles: user1 and the last admin are protected", async () => {
+  await ok("PATCH", "tablets/hyd-cab-1", { isAdmin: true }); await refused(409, "PATCH", "tablets/hyd-cab-1", { isAdmin: false }); await refused(409, "DELETE", "tablets/hyd-cab-1");
+  await ok("POST", "tablets", { id: "user1" }); await refused(409, "DELETE", "tablets/user1"); await ok("DELETE", "tablets/hyd-cab-1"); await refused(401, "POST", "tablet/sync", {}, { jar: false, headers: { "X-Tablet-Key": key } });
+});
+await test("admins: add, change password, other sessions end, remove", async () => {
+  await ok("POST", "admins", { email: "b@test.in", password: pw }); await refused(409, "POST", "admins", { email: "B@test.in", password: pw }); const first = cookie;
+  await signIn("a@test.in", pw); const second = cookie; const next = `${pw}-new`; await refused(403, "POST", "password", { current: "nope", next }); await refused(422, "POST", "password", { current: pw, next: "short" }); await ok("POST", "password", { current: pw, next }); await ok("GET", "data");
+  cookie = first; await refused(401, "GET", "data"); cookie = second; const all = await ok("GET", "admins"); await refused(409, "DELETE", `admins/${all.find((x) => x.email === "a@test.in").id}`); await ok("DELETE", `admins/${all.find((x) => x.email === "b@test.in").id}`); assert.equal((await signIn("b@test.in", pw)).status, 401);
+  cookie = second; await ok("POST", "logout"); await refused(401, "GET", "data");
+});
+await test("password guessing is stopped", async () => { let last; for (let i = 0; i < 6; i++) last = await signIn("a@test.in", "wrong-password"); assert.equal(last.status, 429); });
+await test("server files are not readable, panel pages open", async () => {
+  for (const p of ["/api/schema.sql", "/api/install.php", "/qwick-config.php", "/../qwick-config.php"]) { const r = await call("GET", p, undefined, { jar: false }); assert.ok(!/CREATE TABLE|db_password|<\?php/.test(String(r.data)), p); }
+  for (const p of ["/", "/campaigns/x", "/report/x", "/qr"]) { const r = await call("GET", p, undefined, { jar: false }); assert.equal(r.status, 200, p); assert.match(r.data, /<div id="root">/); }
+});
+console.log(`${passed} passed`);

@@ -21,11 +21,7 @@ export const useStore = () => useContext(Ctx);
 export const useData = () => useStore().data!;
 
 export const messageOf = (e: unknown) => {
-  const code = (e as { code?: string })?.code;
-  if (code === "permission-denied") return "Your account is not allowed to do this.";
-  if (code === "unavailable") return "The database cannot be reached. Check your connection and try again.";
-  if (code === "not-found") return "It no longer exists. Refresh to see the latest list.";
-  return e instanceof Error && !code ? e.message : "Something went wrong. Try again.";
+  return e instanceof Error && e.message ? e.message : "Something went wrong. Try again.";
 };
 
 function readPrefs(): Prefs {
@@ -59,6 +55,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     finally { if (mine === seq.current) setLoading(false); }
   }, []);
   useEffect(() => { if (user) void refresh(); }, [user, refresh]);
+  // Tablet status keeps itself current. Everything else changes on refresh.
+  useEffect(() => (user ? source.watchTablets((tablets) => setData((d) => d && { ...d, tablets })) : undefined), [user]);
 
   const toast = useCallback((text: string, bad?: boolean) => {
     const id = ++toastId.current;

@@ -1,0 +1,420 @@
+<?php
+/*
+ * Qwick Ads API. One file, no framework, so it runs on any Hostinger web plan.
+ * Settings are read from qwick-config.php, kept one folder above public_html where no browser can reach it.
+ * All times are milliseconds. Days and hours are counted in India time.
+ */
+declare(strict_types=1);
+date_default_timezone_set('Asia/Kolkata');
+ini_set('display_errors', '0');
+
+const NO_TARGET = 999999999;
+const UNITS = ['hours', 'days', 'weeks', 'months'];
+const HISTORY_DAYS = 90;
+const SESSION_MS = 14 * 86400000;
+const PAIR_MS = 24 * 3600000;
+
+final class Fail extends Exception {
+    public function __construct(public int $status, string $message) { parent::__construct($message); }
+}
+function fail(int $status, string $message): never { throw new Fail($status, $message); }
+function now(): int { return (int) floor(microtime(true) * 1000); }
+
+function config(): array {
+    static $c = null;
+    if ($c === null) {
+        $file = getenv('QWICK_CONFIG') ?: dirname(__DIR__, 2) . '/qwick-config.php';
+        if (!is_file($file)) fail(503, 'The server is not set up yet: qwick-config.php is missing.');
+        $c = require $file;
+    }
+    return $c;
+}
+function db(): PDO {
+    static $pdo = null;
+    if ($pdo === null) {
+        $c = config();
+        $pdo = new PDO("mysql:host={$c['db_host']};port=3306;dbname={$c['db_name']};charset=utf8mb4", $c['db_user'], $c['db_password'], [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES => false,
+        ]);
+        $pdo->exec("SET SESSION sql_mode='STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION'");
+    }
+    return $pdo;
+}
+function q(string $sql, array $args = []): PDOStatement { $s = db()->prepare($sql); $s->execute($args); return $s; }
+function one(string $sql, array $args = []): ?array { return q($sql, $args)->fetch() ?: null; }
+/** Runs a change as a whole or not at all. Tries again when two tablets write the same row at the same moment. */
+function atomic(callable $fn): mixed {
+    for ($try = 1; ; $try++) {
+        db()->beginTransaction();
+        try { $r = $fn(); db()->commit(); return $r; }
+        catch (Throwable $e) {
+            if (db()->inTransaction()) db()->rollBack();
+            if ($e instanceof PDOException && in_array($e->errorInfo[1] ?? 0, [1213, 1205], true) && $try < 5) { usleep(random_int(10, 60) * 1000 * $try); continue; }
+            throw $e;
+        }
+    }
+}
+
+/* ---- reading what was sent ---- */
+function body(): array {
+    static $b = null;
+    if ($b === null) {
+        $raw = file_get_contents('php://input', false, null, 0, 1000001);
+        if (strlen($raw) > 1000000) fail(413, 'Too much was sent at once.');
+        $b = $raw === '' ? [] : json_decode($raw, true);
+        if (!is_array($b)) fail(400, 'The request could not be read.');
+    }
+    return $b;
+}
+function text(mixed $v, int $max = 200): string { return is_string($v) ? mb_substr(trim(preg_replace('/[\x00-\x1F\x7F]/u', '', $v) ?? ''), 0, $max) : ''; }
+function whole(mixed $v, int $min, int $max): ?int { return (is_int($v) || (is_float($v) && floor($v) === $v)) && $v >= $min && $v <= $max ? (int) $v : null; }
+function validId(string $id): bool { return (bool) preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/', $id); }
+function newId(mixed $v): string { $id = text($v, 64); if (!validId($id)) fail(422, 'The record has no valid id.'); return $id; }
+function webLink(string $s): bool {
+    if (strlen($s) > 2000 || preg_match('/\s/', $s)) return false;
+    $u = parse_url($s);
+    return is_array($u) && in_array(strtolower($u['scheme'] ?? ''), ['http', 'https'], true) && !empty($u['host']) && !isset($u['user']);
+}
+
+/* ---- who is asking ---- */
+function secure(): bool { return str_starts_with(config()['url'], 'https://'); }
+function cookieName(): string { return secure() ? '__Host-qwick' : 'qwick'; }
+function putCookie(string $value, int $until): void {
+    setcookie(cookieName(), $value, ['expires' => $until, 'path' => '/', 'secure' => secure(), 'httponly' => true, 'samesite' => 'Strict']);
+}
+function currentAdmin(): ?array {
+    $t = $_COOKIE[cookieName()] ?? '';
+    if (!is_string($t) || strlen($t) !== 64) return null;
+    return one('SELECT a.id, a.email, a.password_hash, s.token_hash, s.expires_at FROM sessions s JOIN admins a ON a.id = s.admin_id WHERE s.token_hash = ? AND s.expires_at > ?', [hash('sha256', $t), now()]);
+}
+function admin(): array {
+    $a = currentAdmin() ?? fail(401, 'Your session has ended. Sign in again.');
+    // Changes must come from the panel itself, not from a form on another website.
+    if ($_SERVER['REQUEST_METHOD'] !== 'GET') fromPanel();
+    if ($a['expires_at'] - now() < SESSION_MS / 2) {
+        q('UPDATE sessions SET expires_at = ? WHERE token_hash = ?', [now() + SESSION_MS, $a['token_hash']]);
+        putCookie($_COOKIE[cookieName()], intdiv(now() + SESSION_MS, 1000));
+    }
+    return $a;
+}
+function fromPanel(): void { if (($_SERVER['HTTP_X_QWICK'] ?? '') !== '1') fail(403, 'This request did not come from the panel.'); }
+function startSession(int $adminId): void {
+    $t = bin2hex(random_bytes(32));
+    q('INSERT INTO sessions (token_hash, admin_id, expires_at) VALUES (?, ?, ?)', [hash('sha256', $t), $adminId, now() + SESSION_MS]);
+    putCookie($t, intdiv(now() + SESSION_MS, 1000));
+}
+/** Stops guessing: a set number of wrong tries in 15 minutes. */
+function guard(string $what, int $limit): string {
+    $who = hash('sha256', $what);
+    if ((int) one('SELECT COUNT(*) n FROM attempts WHERE who = ? AND at > ?', [$who, now() - 900000])['n'] >= $limit) fail(429, 'Too many attempts. Wait 15 minutes and try again.');
+    return $who;
+}
+function missed(string ...$who): void { foreach ($who as $w) q('INSERT INTO attempts (who, at) VALUES (?, ?)', [$w, now()]); }
+function ip(): string { return $_SERVER['REMOTE_ADDR'] ?? ''; }
+function email(mixed $v): string {
+    $e = mb_strtolower(text($v, 190));
+    if (!filter_var($e, FILTER_VALIDATE_EMAIL)) fail(422, 'Enter a full email address.');
+    return $e;
+}
+function newPassword(mixed $v): string {
+    if (!is_string($v) || mb_strlen($v) < 10) fail(422, 'Use a password of at least 10 characters.');
+    if (strlen($v) > 72) fail(422, 'Use a password of at most 72 characters.');
+    return password_hash($v, PASSWORD_BCRYPT, ['cost' => 11]);
+}
+
+/* ---- records as the panel reads them ---- */
+function tabletOut(array $t): array {
+    return ['id' => $t['id'], 'isAdmin' => (bool) $t['is_admin'], 'todayViews' => (int) $t['today_views'], 'lastViewDate' => $t['last_view_date'], 'paired' => $t['key_hash'] !== null,
+        'lastSeenAt' => (int) $t['last_seen_at'], 'model' => $t['model'], 'androidVersion' => $t['android_version'], 'appVersion' => $t['app_version'], 'network' => $t['network'],
+        'battery' => $t['battery'] === null ? null : (int) $t['battery'], 'charging' => (bool) $t['charging'],
+        'lat' => $t['lat'] === null ? null : (float) $t['lat'], 'lng' => $t['lng'] === null ? null : (float) $t['lng'], 'locationAt' => (int) $t['location_at']];
+}
+function tablets(): array { return array_map(tabletOut(...), q('SELECT * FROM tablets ORDER BY id')->fetchAll()); }
+function areas(): array {
+    $in = [];
+    foreach (q('SELECT area_id, tablet_id FROM area_tablets ORDER BY tablet_id') as $r) $in[$r['area_id']][] = $r['tablet_id'];
+    return array_map(fn($a) => ['id' => $a['id'], 'name' => $a['name'], 'devices' => $in[$a['id']] ?? []], q('SELECT id, name FROM areas ORDER BY created_at, id')->fetchAll());
+}
+function campaignOut(array $c): array {
+    $videos = json_decode($c['video_urls'], true) ?: []; $areas = json_decode($c['area_ids'], true) ?: ['all'];
+    return ['id' => $c['id'], 'name' => $c['name'], 'videoUrls' => $videos, 'areaIds' => $areas, 'checkoutUrl' => $c['checkout_url'],
+        'durationValue' => (int) $c['duration_value'], 'durationUnit' => $c['duration_unit'], 'isActive' => (bool) $c['is_active'],
+        'createdAt' => (int) $c['created_at'], 'startDate' => (int) $c['start_date'], 'endDate' => (int) $c['end_date'], 'totalViews' => (int) $c['total_views'], 'targetViews' => (int) $c['target_views']];
+}
+/** Plays and scans for each campaign and day, newest 90 days. */
+function days(?string $campaign = null): array {
+    $from = date('Y-m-d', strtotime('-' . (HISTORY_DAYS - 1) . ' days')); $out = [];
+    $where = 'day >= ?' . ($campaign === null ? '' : ' AND campaign_id = ?'); $args = $campaign === null ? [$from] : [$from, $campaign];
+    $row = function (string $c, string $d) use (&$out): string { $out["$d/$c"] ??= ['date' => $d, 'campaignId' => $c, 'plays' => 0, 'scans' => 0, 'videos' => [], 'hours' => array_fill(0, 24, 0), 'scanHours' => array_fill(0, 24, 0)]; return "$d/$c"; };
+    foreach (q("SELECT campaign_id, day, hour, video_id, n FROM plays WHERE $where", $args) as $r) {
+        $k = $row($r['campaign_id'], $r['day']); $n = (int) $r['n'];
+        $out[$k]['plays'] += $n; $out[$k]['hours'][(int) $r['hour']] += $n;
+        if ($r['video_id'] !== '') $out[$k]['videos'][$r['video_id']] = ($out[$k]['videos'][$r['video_id']] ?? 0) + $n;
+    }
+    foreach (q("SELECT campaign_id, day, hour, n FROM scans WHERE $where", $args) as $r) { $k = $row($r['campaign_id'], $r['day']); $out[$k]['scans'] += (int) $r['n']; $out[$k]['scanHours'][(int) $r['hour']] += (int) $r['n']; }
+    ksort($out);
+    return array_map(function ($d) { $d['videos'] = (object) $d['videos']; return $d; }, array_values($out));
+}
+
+/* ---- checking changes ---- */
+/** Turns the sent fields into columns. Only fields that were sent are touched, so plays counted meanwhile are never overwritten. */
+function campaignCols(array $b): array {
+    $o = [];
+    if (array_key_exists('name', $b)) { $n = text($b['name'], 81); if ($n === '' || mb_strlen($n) > 80) fail(422, 'Enter a campaign name of up to 80 characters.'); $o['name'] = $n; }
+    if (array_key_exists('videoUrls', $b)) {
+        $v = is_array($b['videoUrls']) ? array_values(array_unique(array_map(fn($u) => text($u, 2001), $b['videoUrls']))) : [];
+        if (!$v || count($v) > 50) fail(422, 'Add between 1 and 50 videos.');
+        foreach ($v as $u) if (!webLink($u)) fail(422, 'Every video needs a full link, starting with https://');
+        $o['video_urls'] = json_encode($v, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+    if (array_key_exists('areaIds', $b)) {
+        $a = is_array($b['areaIds']) ? array_values(array_unique(array_map(fn($u) => text($u, 64), $b['areaIds']))) : [];
+        if (in_array('all', $a, true)) $a = ['all'];
+        elseif (!$a || count($a) > 500) fail(422, 'Choose at least one area, or all tablets.');
+        else { $found = (int) one('SELECT COUNT(*) n FROM areas WHERE id IN (' . implode(',', array_fill(0, count($a), '?')) . ')', $a)['n']; if ($found !== count($a)) fail(422, 'One of the chosen areas no longer exists. Refresh and choose again.'); }
+        $o['area_ids'] = json_encode($a);
+    }
+    if (array_key_exists('checkoutUrl', $b)) { $l = text($b['checkoutUrl'], 2001); if ($l !== '' && !webLink($l)) fail(422, 'The campaign link must be a full web link, starting with https://'); $o['checkout_url'] = $l; }
+    if (array_key_exists('durationUnit', $b)) { if (!in_array($b['durationUnit'], UNITS, true)) fail(422, 'Choose a duration.'); $o['duration_unit'] = $b['durationUnit']; }
+    if (array_key_exists('durationValue', $b)) $o['duration_value'] = whole($b['durationValue'], 1, 1000) ?? fail(422, 'Enter a duration from 1 to 1000.');
+    if (array_key_exists('targetViews', $b)) $o['target_views'] = whole($b['targetViews'], 1, NO_TARGET) ?? fail(422, 'Enter a whole number for the target.');
+    if (array_key_exists('endDate', $b)) $o['end_date'] = whole($b['endDate'], 0, 9999999999999) ?? fail(422, 'The end date is not valid.');
+    if (array_key_exists('isActive', $b)) $o['is_active'] = $b['isActive'] === true ? 1 : 0;
+    return $o;
+}
+function setAreaTablets(string $area, mixed $ids, bool $replace): void {
+    if (!is_array($ids)) fail(422, 'The list of tablets could not be read.');
+    if ($replace) q('DELETE FROM area_tablets WHERE area_id = ?', [$area]);
+    foreach (array_unique(array_map(fn($i) => text($i, 64), $ids)) as $id) q('INSERT IGNORE INTO area_tablets (area_id, tablet_id) SELECT ?, id FROM tablets WHERE id = ?', [$area, $id]);
+}
+function areaName(mixed $v, string $self = ''): string {
+    $n = text($v, 61);
+    if ($n === '' || mb_strlen($n) > 60) fail(422, 'Enter an area name of up to 60 characters.');
+    if (one('SELECT id FROM areas WHERE name = ? AND id <> ?', [$n, $self])) fail(409, 'Another area already has this name.');
+    return $n;
+}
+const GONE = 'It no longer exists. Refresh to see the latest list.';
+function mustExist(string $table, string $id): array { return one("SELECT * FROM $table WHERE id = ? FOR UPDATE", [$id]) ?? fail(404, GONE); }
+/** The same rule the panel shows: user1 and the last admin keep their role. */
+function unlock(array $t): void {
+    if (strtolower($t['id']) === 'user1') fail(409, 'user1 is the protected admin.');
+    if ($t['is_admin'] && !one("SELECT id FROM tablets WHERE (is_admin = 1 OR LOWER(id) = 'user1') AND id <> ? LIMIT 1", [$t['id']])) fail(409, 'This is the only admin left.');
+}
+/** Eight characters a person can type, without lookalikes such as 0 and O. */
+function pairCode(string $id): array {
+    $abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; $code = '';
+    for ($i = 0; $i < 8; $i++) $code .= $abc[random_int(0, strlen($abc) - 1)];
+    q('UPDATE tablets SET pair_hash = ?, pair_expires = ? WHERE id = ?', [hash('sha256', $code), now() + PAIR_MS, $id]);
+    return ['code' => $code, 'expiresAt' => now() + PAIR_MS];
+}
+
+/* ---- tablets in cabs ---- */
+/** FNV-1a, 32 bit. The panel and the app work out the same id from the same link. */
+function videoId(string $url): string {
+    $h = 0x811c9dc5;
+    for ($i = 0, $n = strlen($url); $i < $n; $i++) $h = (($h ^ ord($url[$i])) * 0x01000193) & 0xffffffff;
+    return sprintf('v%08x', $h);
+}
+function scanUrl(string $id): string { return rtrim(config()['url'], '/') . '/q/' . rawurlencode($id); }
+/** What this tablet should play right now, in order. Anything not in here must be deleted from the tablet. */
+function playlist(string $tablet): array {
+    $mine = array_column(q('SELECT area_id FROM area_tablets WHERE tablet_id = ?', [$tablet])->fetchAll(), 'area_id'); $list = [];
+    foreach (q('SELECT * FROM campaigns WHERE is_active = 1 AND (end_date = 0 OR end_date > ?) AND (target_views = 0 OR target_views >= ? OR total_views < target_views) ORDER BY start_date, id', [now(), NO_TARGET]) as $r) {
+        $c = campaignOut($r);
+        if ($c['areaIds'] !== ['all'] && !array_intersect($c['areaIds'], $mine)) continue;
+        $list[] = ['campaignId' => $c['id'], 'name' => $c['name'], 'endsAt' => $c['endDate'], 'scanUrl' => $c['checkoutUrl'] === '' ? null : scanUrl($c['id']),
+            'videos' => array_map(fn($u) => ['id' => videoId($u), 'url' => $u], $c['videoUrls'])];
+    }
+    return $list;
+}
+function tabletFromKey(): array {
+    $k = $_SERVER['HTTP_X_TABLET_KEY'] ?? '';
+    return ($k !== '' ? one('SELECT * FROM tablets WHERE key_hash = ?', [hash('sha256', $k)]) : null) ?? fail(401, 'This tablet is not paired. Ask for a new pairing code.');
+}
+function statusCols(mixed $s): array {
+    $o = ['last_seen_at' => now()];
+    if (!is_array($s)) return $o;
+    foreach (['model' => ['model', 80], 'androidVersion' => ['android_version', 20], 'appVersion' => ['app_version', 20], 'network' => ['network', 20]] as $k => [$col, $max]) if (is_string($s[$k] ?? null)) $o[$col] = text($s[$k], $max);
+    if (isset($s['battery']) && is_numeric($s['battery']) && $s['battery'] >= 0 && $s['battery'] <= 100) $o['battery'] = (int) round((float) $s['battery']);
+    if (array_key_exists('charging', $s)) $o['charging'] = $s['charging'] === true ? 1 : 0;
+    $lat = $s['lat'] ?? null; $lng = $s['lng'] ?? null;
+    if ((is_float($lat) || is_int($lat)) && (is_float($lng) || is_int($lng)) && abs($lat) <= 90 && abs($lng) <= 180 && ($lat != 0 || $lng != 0)) {
+        $at = whole($s['locationAt'] ?? null, 1, now() + 300000) ?? now();
+        $o += ['lat' => $lat, 'lng' => $lng, 'location_at' => min($at, now())];
+    }
+    return $o;
+}
+function update(string $table, array $cols, string $id): void {
+    if ($cols) q("UPDATE $table SET " . implode(', ', array_map(fn($c) => "$c = ?", array_keys($cols))) . ' WHERE id = ?', [...array_values($cols), $id]);
+}
+/** Adds a batch of plays once. The same batch sent again, after a lost reply, changes nothing. */
+function addPlays(string $tablet, array $b): int {
+    $plays = $b['plays'] ?? [];
+    if (!is_array($plays) || !$plays) return 0;
+    $batch = text($b['batchId'] ?? '', 64);
+    if ($batch === '') fail(422, 'Plays need a batchId, so they are never counted twice.');
+    if (count($plays) > 5000) fail(422, 'Send at most 5000 plays at once.');
+    if (!q('INSERT IGNORE INTO batches (tablet_id, batch_id, at) VALUES (?, ?, ?)', [$tablet, $batch, now()])->rowCount()) return 0;
+    $known = array_flip(array_column(q('SELECT id FROM campaigns')->fetchAll(), 'id')); $rows = $totals = $perDay = [];
+    foreach ($plays as $p) {
+        if (!is_array($p)) continue;
+        $c = text($p['campaignId'] ?? '', 64); $n = whole($p['count'] ?? 1, 1, 10000);
+        if ($n === null || !isset($known[$c])) continue;
+        $at = whole($p['at'] ?? null, now() - HISTORY_DAYS * 86400000, now() + 300000) ?? now(); $at = intdiv(min($at, now()), 1000);
+        $v = preg_match('/^v[0-9a-f]{8}$/', (string) (is_string($p['videoId'] ?? null) ? $p['videoId'] : '')) ? $p['videoId'] : '';
+        $k = implode('|', [$c, date('Y-m-d|G', $at), $v]);
+        $rows[$k] = ($rows[$k] ?? 0) + $n; $totals[$c] = ($totals[$c] ?? 0) + $n; $d = date('Y-m-d', $at); $perDay[$d] = ($perDay[$d] ?? 0) + $n;
+    }
+    ksort($totals); ksort($rows); // always the same order, so two tablets do not block each other
+    foreach ($totals as $c => $n) q('UPDATE campaigns SET total_views = total_views + ? WHERE id = ?', [$n, (string) $c]);
+    foreach ($rows as $k => $n) { [$c, $d, $h, $v] = explode('|', (string) $k); q('INSERT INTO plays (campaign_id, day, hour, video_id, n) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE n = n + VALUES(n)', [$c, $d, (int) $h, $v, $n]); }
+    if ($perDay) {
+        ksort($perDay); $d = array_key_last($perDay);
+        q('UPDATE tablets SET today_views = IF(last_view_date = ?, today_views + ?, IF(last_view_date < ?, ?, today_views)), last_view_date = GREATEST(last_view_date, ?) WHERE id = ?', [$d, $perDay[$d], $d, $perDay[$d], $d, $tablet]);
+    }
+    return array_sum($rows);
+}
+function tidy(): void {
+    if (random_int(1, 200) !== 1) return;
+    q('DELETE FROM batches WHERE at < ?', [now() - 100 * 86400000]); q('DELETE FROM sessions WHERE expires_at < ?', [now()]); q('DELETE FROM attempts WHERE at < ?', [now() - 86400000]);
+}
+
+/* ---- QR scans ---- */
+function countScan(string $id): ?string {
+    $c = one('SELECT checkout_url FROM campaigns WHERE id = ?', [$id]);
+    if (!$c || !webLink($c['checkout_url'])) return null;
+    // Link previews in chat apps open the address too. Only people are counted.
+    if (!preg_match('/bot|crawl|spider|preview|facebookexternalhit|whatsapp\/|slurp|curl|wget|python-requests/i', $_SERVER['HTTP_USER_AGENT'] ?? 'bot')) {
+        try { q('INSERT INTO scans (campaign_id, day, hour, n) VALUES (?, ?, ?, 1) ON DUPLICATE KEY UPDATE n = n + 1', [$id, date('Y-m-d'), (int) date('G')]); } catch (PDOException) { /* the person still reaches the page */ }
+    }
+    return $c['checkout_url'];
+}
+
+/* ---- routes ---- */
+function route(string $m, string $path): mixed {
+    $p = array_map('rawurldecode', explode('/', trim($path, '/'))); $id = $p[1] ?? ''; $r = "$m " . $p[0] . (count($p) > 1 ? '/*' : '') . (isset($p[2]) ? '/' . $p[2] : '');
+    if (count($p) > 3) fail(404, 'There is nothing at this address.');
+    switch ($r) {
+        case 'GET health': db(); return ['ok' => true];
+
+        /* signing in */
+        case 'GET session': return ['email' => currentAdmin()['email'] ?? null, 'needsSetup' => !one('SELECT id FROM admins LIMIT 1')];
+        case 'POST setup':
+            fromPanel(); $key = (string) (config()['setup_code'] ?? ''); $who = guard('setup|' . ip(), 5);
+            if ($key === '' || !is_string(body()['code'] ?? null) || !hash_equals($key, strtoupper(trim(body()['code'])))) { missed($who); fail(403, 'The setup code is not correct.'); }
+            $e = email(body()['email'] ?? ''); $h = newPassword(body()['password'] ?? '');
+            $new = atomic(function () use ($e, $h) {
+                if (one('SELECT id FROM admins LIMIT 1 FOR UPDATE')) fail(409, 'The first admin already exists. Sign in instead.');
+                q('INSERT INTO admins (email, password_hash, created_at) VALUES (?, ?, ?)', [$e, $h, now()]);
+                return (int) db()->lastInsertId();
+            });
+            startSession($new); return ['email' => $e];
+        case 'POST login':
+            fromPanel(); $e = mb_strtolower(text(body()['email'] ?? '', 190)); $pw = body()['password'] ?? '';
+            $a = guard("login|$e|" . ip(), 5); $b = guard('login|' . ip(), 50);
+            $u = one('SELECT id, email, password_hash FROM admins WHERE email = ?', [$e]);
+            // A made-up hash keeps the answer equally slow for unknown emails.
+            $ok = password_verify(is_string($pw) ? $pw : '', $u['password_hash'] ?? '$2y$11$JwRGc89oyqqsvssGMJI57uW/WrO63Q0aSZ2xuSupQ2B/wwqIO3ndi');
+            if (!$u || !$ok) { missed($a, $b); fail(401, 'Email or password is incorrect.'); }
+            q('DELETE FROM attempts WHERE who = ?', [$a]); startSession((int) $u['id']); return ['email' => $u['email']];
+        case 'POST logout': fromPanel(); if ($s = currentAdmin()) q('DELETE FROM sessions WHERE token_hash = ?', [$s['token_hash']]); putCookie('', 1); return null;
+        case 'GET admins': admin(); return q('SELECT id, email, created_at AS createdAt FROM admins ORDER BY created_at')->fetchAll();
+        case 'POST admins':
+            admin(); $e = email(body()['email'] ?? ''); $h = newPassword(body()['password'] ?? '');
+            if (one('SELECT id FROM admins WHERE email = ?', [$e])) fail(409, 'This email already has an account.');
+            q('INSERT INTO admins (email, password_hash, created_at) VALUES (?, ?, ?)', [$e, $h, now()]); return null;
+        case 'DELETE admins/*':
+            $me = admin(); if ((int) $id === (int) $me['id']) fail(409, 'You cannot remove your own account.');
+            if (!q('DELETE FROM admins WHERE id = ?', [(int) $id])->rowCount()) fail(404, GONE); return null;
+        case 'POST password':
+            $me = admin(); $who = guard("password|{$me['id']}", 5);
+            if (!is_string(body()['current'] ?? null) || !password_verify(body()['current'], $me['password_hash'])) { missed($who); fail(403, 'Your current password is not correct.'); }
+            q('UPDATE admins SET password_hash = ? WHERE id = ?', [newPassword(body()['next'] ?? ''), $me['id']]);
+            q('DELETE FROM sessions WHERE admin_id = ? AND token_hash <> ?', [$me['id'], $me['token_hash']]); return null; // other devices must sign in again
+
+        /* the panel */
+        case 'GET data': admin(); return ['tablets' => tablets(), 'areas' => areas(), 'campaigns' => array_map(campaignOut(...), q('SELECT * FROM campaigns ORDER BY created_at DESC, id')->fetchAll()), 'days' => days()];
+        case 'GET tablets': admin(); return tablets();
+        case 'POST campaigns':
+            admin(); $b = body(); $new = newId($b['id'] ?? '');
+            foreach (['name', 'videoUrls', 'areaIds', 'durationValue', 'durationUnit', 'endDate', 'targetViews'] as $k) if (!array_key_exists($k, $b)) fail(422, 'Some details of the campaign are missing.');
+            $c = campaignCols($b) + ['id' => $new, 'created_at' => now(), 'start_date' => now()];
+            if ($c['end_date'] <= now()) fail(422, 'The campaign would end in the past.');
+            q('INSERT INTO campaigns (' . implode(', ', array_keys($c)) . ') VALUES (' . implode(', ', array_fill(0, count($c), '?')) . ')', array_values($c)); return null;
+        case 'PATCH campaigns/*': admin(); atomic(function () use ($id) { mustExist('campaigns', $id); update('campaigns', campaignCols(body()), $id); }); return null;
+        case 'DELETE campaigns/*': admin(); if (!q('DELETE FROM campaigns WHERE id = ?', [$id])->rowCount()) fail(404, GONE); return null;
+        case 'POST areas':
+            admin(); atomic(function () { $new = newId(body()['id'] ?? ''); if ($new === 'all') fail(422, 'The record has no valid id.'); q('INSERT INTO areas (id, name, created_at) VALUES (?, ?, ?)', [$new, areaName(body()['name'] ?? ''), now()]); setAreaTablets($new, body()['devices'] ?? [], false); }); return null;
+        case 'PATCH areas/*':
+            admin(); atomic(function () use ($id) { mustExist('areas', $id); if (array_key_exists('name', body())) q('UPDATE areas SET name = ? WHERE id = ?', [areaName(body()['name'], $id), $id]); if (array_key_exists('devices', body())) setAreaTablets($id, body()['devices'], true); }); return null;
+        case 'POST areas/*/tablets': admin(); atomic(function () use ($id) { mustExist('areas', $id); setAreaTablets($id, body()['ids'] ?? null, false); }); return null;
+        case 'DELETE areas/*':
+            admin(); atomic(function () use ($id) {
+                mustExist('areas', $id);
+                foreach (q('SELECT name, area_ids FROM campaigns') as $c) if (in_array($id, json_decode($c['area_ids'], true) ?: [], true)) fail(409, "This area is used by {$c['name']}. Remove it there first.");
+                q('DELETE FROM areas WHERE id = ?', [$id]);
+            }); return null;
+        case 'POST tablets':
+            admin(); $new = text(body()['id'] ?? '', 65);
+            if (!validId($new)) fail(422, 'Use letters, numbers, dots, dashes or underscores, without spaces.');
+            return atomic(function () use ($new) { if (one('SELECT id FROM tablets WHERE id = ?', [$new])) fail(409, 'A tablet with this name already exists.'); q('INSERT INTO tablets (id, created_at) VALUES (?, ?)', [$new, now()]); return pairCode($new); });
+        case 'POST tablets/*/code': admin(); return atomic(function () use ($id) { mustExist('tablets', $id); return pairCode($id); });
+        case 'PATCH tablets/*':
+            admin(); atomic(function () use ($id) { $t = mustExist('tablets', $id); $on = (body()['isAdmin'] ?? null) === true; if (!$on) unlock($t); q('UPDATE tablets SET is_admin = ? WHERE id = ?', [$on ? 1 : 0, $id]); }); return null;
+        case 'DELETE tablets/*': admin(); atomic(function () use ($id) { unlock(mustExist('tablets', $id)); q('DELETE FROM tablets WHERE id = ?', [$id]); }); return null;
+
+        /* open to clients who have the link: no exact positions, batteries or other campaigns */
+        case 'GET report/*':
+            $row = one('SELECT * FROM campaigns WHERE id = ?', [$id]) ?? fail(404, 'Report not found.'); $c = campaignOut($row); $all = $c['areaIds'] === ['all'];
+            $areas = $all ? [] : array_values(array_filter(areas(), fn($a) => in_array($a['id'], $c['areaIds'], true))); $mine = array_merge([], ...array_column($areas, 'devices'));
+            $devices = array_values(array_filter(tablets(), fn($t) => $all || in_array($t['id'], $mine, true)));
+            return ['campaign' => $c, 'areas' => $areas, 'days' => days($id), 'devices' => array_map(fn($t) => ['id' => $t['id'], 'model' => $t['model'], 'lastSeenAt' => $t['lastSeenAt'], 'lat' => $t['lat'] === null ? null : round($t['lat'], 2), 'lng' => $t['lng'] === null ? null : round($t['lng'], 2)], $devices)];
+        case 'POST scan/*': return ['url' => countScan($id)];
+
+        /* the app on the tablet */
+        case 'POST tablet/*' . (isset($p[2]) ? '/' . $p[2] : ''):
+            if ($id === 'pair') {
+                $t = text(body()['id'] ?? '', 64); $who = guard('pair|' . ip(), 20); $one = guard("pair|$t", 10); $code = strtoupper(preg_replace('/[\s-]/', '', (string) (is_string(body()['code'] ?? null) ? body()['code'] : '')));
+                $row = one('SELECT id, pair_hash FROM tablets WHERE id = ? AND pair_expires > ? AND pair_hash IS NOT NULL', [$t, now()]);
+                if (!$row || !hash_equals($row['pair_hash'], hash('sha256', $code))) { missed($who, $one); fail(403, 'The tablet name or pairing code is not correct, or the code has expired.'); }
+                $key = bin2hex(random_bytes(32));
+                q('UPDATE tablets SET key_hash = ?, pair_hash = NULL, pair_expires = 0 WHERE id = ?', [hash('sha256', $key), $row['id']]);
+                update('tablets', statusCols(body()['status'] ?? null), $row['id']);
+                return ['tabletId' => $row['id'], 'key' => $key];
+            }
+            if ($id === 'sync') {
+                $t = tabletFromKey();
+                $added = atomic(function () use ($t) { $n = addPlays($t['id'], body()); update('tablets', statusCols(body()['status'] ?? null), $t['id']); return $n; });
+                tidy(); $list = playlist($t['id']); $v = substr(sha1(json_encode($list)), 0, 16);
+                return ['now' => now(), 'counted' => $added, 'version' => $v, 'playlist' => (body()['version'] ?? '') === $v ? null : $list, 'nextSyncSeconds' => 300];
+            }
+    }
+    fail(404, 'There is nothing at this address.');
+}
+
+function send(int $status, mixed $data): void {
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store'); header('X-Content-Type-Options: nosniff');
+    echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+}
+header_remove('X-Powered-By');
+$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+try {
+    if (preg_match('#^/q/([^/]+)/?$#', $path, $m)) {
+        // A scanned code: count it and go straight to the brand's page.
+        $url = $_SERVER['REQUEST_METHOD'] === 'GET' ? countScan(rawurldecode($m[1])) : null;
+        header('Cache-Control: no-store');
+        if ($url !== null) { header('Location: ' . $url, true, 302); exit; }
+        http_response_code(404); header('Content-Type: text/html; charset=utf-8'); readfile(dirname(__DIR__) . '/index.html'); exit; // the panel shows "no longer in use"
+    }
+    send(200, route($_SERVER['REQUEST_METHOD'], preg_replace('#^/api#', '', $path)));
+} catch (Fail $e) {
+    send($e->status, ['error' => $e->getMessage()]);
+} catch (PDOException $e) {
+    error_log('Qwick Ads database: ' . $e->getMessage());
+    $code = $e->errorInfo[1] ?? 0;
+    if ($code === 1062) send(409, ['error' => 'This already exists. Refresh to see the latest list.']); else send(503, ['error' => 'The database cannot be reached right now. Try again in a minute.']);
+} catch (Throwable $e) {
+    error_log('Qwick Ads: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+    send(500, ['error' => 'Something went wrong on the server. Try again.']);
+}

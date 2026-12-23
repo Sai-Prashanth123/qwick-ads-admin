@@ -1,0 +1,12 @@
+name: qwick-test
+services:
+  web:
+    build: .
+    ports: ["127.0.0.1:5280:80"]
+    volumes: ["../../dist:/srv/public_html:ro", "./qwick-config.php:/srv/qwick-config.php:ro"]
+    depends_on: { db: { condition: service_healthy } }
+  db:
+    image: mariadb:11.4
+    environment: { MARIADB_DATABASE: qwick, MARIADB_USER: qwick, MARIADB_PASSWORD: local-test-only, MARIADB_RANDOM_ROOT_PASSWORD: "1" }
+    tmpfs: [/var/lib/mysql]
+    healthcheck: { test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"], interval: 3s, retries: 40 }

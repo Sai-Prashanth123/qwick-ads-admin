@@ -1,10 +1,22 @@
+import type { Day } from "./stats";
+
 export type Unit = "hours" | "days" | "weeks" | "months";
 export type Status = "Running" | "Paused" | "Target reached" | "Expired";
 export const UNITS: Unit[] = ["hours", "days", "weeks", "months"];
 export const STATUSES: Status[] = ["Running", "Paused", "Target reached", "Expired"];
 
+/** What the app on the tablet reports about itself every few minutes. */
+export interface Health {
+  /** Time of the last heartbeat, or 0 if none has ever arrived. */
+  lastSeenAt: number;
+  model: string; androidVersion: string; appVersion: string; network: string;
+  battery: number | null; charging: boolean;
+  lat: number | null; lng: number | null; locationAt: number;
+}
 /** One in-cab tablet. The document id is its username. */
-export interface Tablet { id: string; isAdmin: boolean; todayViews: number; lastViewDate: string }
+export interface Tablet extends Health { id: string; isAdmin: boolean; /** Whether the app on a tablet has been connected with a pairing code. */ paired: boolean; todayViews: number; lastViewDate: string }
+/** The part of a tablet that a client may see. The position is rounded to about 1 km. */
+export type ClientDevice = Pick<Tablet, "id" | "model" | "lastSeenAt" | "lat" | "lng">;
 export interface Area { id: string; name: string; devices: string[] }
 export interface Campaign {
   id: string; name: string;
@@ -13,9 +25,11 @@ export interface Campaign {
   durationValue: number; durationUnit: Unit;
   isActive: boolean;
   createdAt: number; startDate: number; endDate: number;
-  totalViews: number; targetViews: number; checkoutUrl: string;
+  totalViews: number; targetViews: number;
+  /** Where the campaign's QR code sends people. Empty when there is none. */
+  checkoutUrl: string;
 }
-export interface AppData { tablets: Tablet[]; areas: Area[]; campaigns: Campaign[] }
+export interface AppData { tablets: Tablet[]; areas: Area[]; campaigns: Campaign[]; days: Day[] }
 
 /** The tablet app's stored value for "no target". */
 export const NO_TARGET = 999_999_999;
@@ -30,6 +44,24 @@ export function playsToday(t: Tablet, today = dateKey()): number {
   return t.lastViewDate === today ? t.todayViews : 0;
 }
 export const sumPlays = (ts: Tablet[], today = dateKey()) => ts.reduce((n, t) => n + playsToday(t, today), 0);
+
+/** The app reports every 5 minutes. Two missed reports and a little slack means offline. */
+export const ONLINE_WINDOW = 12 * 60_000;
+export type Link = "Online" | "Offline" | "Not reporting";
+export function linkOf(t: Pick<Health, "lastSeenAt">, now = Date.now()): Link {
+  return !t.lastSeenAt ? "Not reporting" : now - t.lastSeenAt <= ONLINE_WINDOW ? "Online" : "Offline";
+}
+export function ago(ms: number, now = Date.now()): string {
+  if (!ms) return "Never";
+  const m = Math.floor((now - ms) / 60_000);
+  if (m < 1) return "Just now";
+  if (m < 60) return `${m} min ago`;
+  if (m < 1440) return `${Math.floor(m / 60)} hr ago`;
+  return m < 10_080 ? `${plural(Math.floor(m / 1440), "day")} ago` : fmtDate(ms);
+}
+export const mapUrl = (lat: number, lng: number) => `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+const coarse = (n: number | null) => (n === null ? null : Math.round(n * 100) / 100);
+export const clientDevice = (t: Tablet): ClientDevice => ({ id: t.id, model: t.model, lastSeenAt: t.lastSeenAt, lat: coarse(t.lat), lng: coarse(t.lng) });
 
 export function hasTarget(target: number): boolean {
   return Number.isFinite(target) && target > 0 && target < NO_TARGET;
@@ -88,7 +120,21 @@ export function lockReason(t: Tablet, all: Tablet[]): string | null {
 
 export interface CampaignDraft {
   name: string; videoUrls: string[]; areaIds: string[];
-  durationValue: number; durationUnit: Unit; target: number | null;
+  durationValue: number; durationUnit: Unit; target: number | null; link: string;
+}
+/** People type "brand.com", so the missing https:// is added for them. */
+export function cleanLink(raw: string): string {
+  const s = raw.trim();
+  return !s || /^[a-z][a-z0-9+-]*:/i.test(s) ? s : `https://${s}`;
+}
+export function linkError(raw: string): string | null {
+  const s = cleanLink(raw);
+  if (!s) return null;
+  try {
+    const u = new URL(s);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return "Use a web link, starting with https://";
+    return /\.[^.\s]{2,}$/.test(u.hostname) && !u.username ? null : "This does not look like a full web address";
+  } catch { return "This does not look like a full web address"; }
 }
 export function videoUrlError(raw: string): string | null {
   const s = raw.trim();
@@ -103,12 +149,12 @@ function draftFields(d: CampaignDraft) {
   const areaIds = d.areaIds.includes("all") ? ["all"] : d.areaIds;
   return {
     name: d.name.trim(), videoUrls, videoUrl: videoUrls[0], areaIds, areaId: areaIds[0],
-    targetViews: d.target ?? NO_TARGET,
+    targetViews: d.target ?? NO_TARGET, checkoutUrl: cleanLink(d.link),
   };
 }
 export function newCampaign(d: CampaignDraft, now = Date.now()): Campaign {
   return {
-    id: crypto.randomUUID(), ...draftFields(d), checkoutUrl: "", isActive: true, totalViews: 0,
+    id: crypto.randomUUID(), ...draftFields(d), isActive: true, totalViews: 0,
     durationValue: d.durationValue, durationUnit: d.durationUnit,
     createdAt: now, startDate: now, endDate: addDuration(now, d.durationValue, d.durationUnit),
   };
@@ -130,8 +176,18 @@ const num = (v: unknown, or = 0) => (typeof v === "number" && Number.isFinite(v)
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const list = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map(str).filter(Boolean))] : []);
 
-export const readTablet = (id: string, r: Raw): Tablet => ({
-  id, isAdmin: r.isAdmin === true, todayViews: Math.max(0, num(r.todayViews)), lastViewDate: str(r.lastViewDate),
+const time = (v: unknown) => Math.max(0, num(v));
+export function readHealth(r: Raw = {}): Health {
+  const lat = num(r.lat, NaN), lng = num(r.lng, NaN), placed = Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0);
+  const battery = num(r.battery, NaN);
+  return {
+    lastSeenAt: time(r.lastSeenAt), model: str(r.model), androidVersion: str(r.androidVersion), appVersion: str(r.appVersion), network: str(r.network),
+    battery: battery >= 0 && battery <= 100 ? Math.round(battery) : null, charging: r.charging === true,
+    lat: placed ? lat : null, lng: placed ? lng : null, locationAt: placed ? time(r.locationAt) : 0,
+  };
+}
+export const readTablet = (id: string, r: Raw, health?: Raw): Tablet => ({
+  id, isAdmin: r.isAdmin === true, paired: r.paired === true, todayViews: Math.max(0, num(r.todayViews)), lastViewDate: str(r.lastViewDate), ...readHealth(health),
 });
 export const readArea = (id: string, r: Raw): Area => ({ id, name: str(r.name) || "Unnamed area", devices: list(r.devices) });
 export function readCampaign(id: string, r: Raw): Campaign {

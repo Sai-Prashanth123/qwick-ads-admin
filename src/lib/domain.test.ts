@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import * as d from "./domain";
 
 const now = new Date(2026, 11, 23, 12).getTime();
-const tab = (id: string, o: Partial<d.Tablet> = {}): d.Tablet => ({ id, isAdmin: false, todayViews: 5, lastViewDate: "2026-12-23", ...o });
+const tab = (id: string, o: Partial<d.Tablet> = {}): d.Tablet => ({ ...d.readTablet(id, { todayViews: 5, lastViewDate: "2026-12-23" }), ...o });
 const camp = (o: Record<string, unknown> = {}) => d.readCampaign("c", {
   name: "A", videoUrls: ["https://x.in/a.mp4"], areaIds: ["a1"], durationValue: 3, durationUnit: "days",
   createdAt: now - d.DAY, startDate: now - d.DAY, endDate: now + 2 * d.DAY, totalViews: 100, targetViews: d.NO_TARGET, ...o,
 });
-const draft = (o: Partial<d.CampaignDraft> = {}): d.CampaignDraft => ({ name: " B ", videoUrls: ["https://x.in/b.mp4"], areaIds: ["a1"], durationValue: 3, durationUnit: "days", target: null, ...o });
+const draft = (o: Partial<d.CampaignDraft> = {}): d.CampaignDraft => ({ name: " B ", videoUrls: ["https://x.in/b.mp4"], areaIds: ["a1"], durationValue: 3, durationUnit: "days", target: null, link: "", ...o });
 
 describe("plays", () => {
   it("shows the recorded count, never doubled", () => expect(d.playsToday(tab("t"), "2026-12-23")).toBe(5));
@@ -46,6 +46,33 @@ describe("saving a campaign", () => {
   });
   it("all tablets replaces specific areas", () => expect(d.newCampaign(draft({ areaIds: ["a1", "all"] }), now).areaIds).toEqual(["all"]));
   it("ids are unique", () => expect(d.newCampaign(draft()).id).not.toBe(d.newCampaign(draft()).id));
+});
+describe("campaign link", () => {
+  it("is saved when a campaign is created", () => expect(d.newCampaign(draft({ link: "https://brand.in/menu" }), now).checkoutUrl).toBe("https://brand.in/menu"));
+  it("is saved on edit, and stays when only the name changes", () => {
+    expect(d.campaignPatch(camp(), draft({ link: "brand.in/new" })).checkoutUrl).toBe("https://brand.in/new");
+    const c = camp({ checkoutUrl: "https://brand.in/a" });
+    expect(d.campaignPatch(c, draft({ name: "New", link: c.checkoutUrl })).checkoutUrl).toBe("https://brand.in/a");
+  });
+  it("can be cleared", () => expect(d.campaignPatch(camp({ checkoutUrl: "https://brand.in" }), draft({ link: " " })).checkoutUrl).toBe(""));
+  it.each(["", "brand.in", "http://brand.in/x?a=1", "https://wa.me/919876543210"])("accepts %j", (l) => expect(d.linkError(l)).toBeNull());
+  it.each(["javascript:alert(1)", "hello world", "brand", "ftp://brand.in", "https://user@brand.in"])("refuses %j", (l) => expect(d.linkError(l)).not.toBeNull());
+});
+describe("device status", () => {
+  it("is online, offline or never reported", () => {
+    expect(d.linkOf({ lastSeenAt: now - 60_000 }, now)).toBe("Online");
+    expect(d.linkOf({ lastSeenAt: now - d.ONLINE_WINDOW - 1 }, now)).toBe("Offline");
+    expect(d.linkOf({ lastSeenAt: 0 }, now)).toBe("Not reporting");
+  });
+  it("says how long ago", () => { expect(d.ago(now - 5 * 60_000, now)).toBe("5 min ago"); expect(d.ago(now - 3 * d.HOUR, now)).toBe("3 hr ago"); expect(d.ago(now - d.DAY, now)).toBe("1 day ago"); expect(d.ago(0, now)).toBe("Never"); });
+  it("ignores impossible positions and battery levels", () => {
+    expect(d.readHealth({ lat: 0, lng: 0, battery: 140 })).toMatchObject({ lat: null, lng: null, battery: null });
+    expect(d.readHealth({ lat: 17.4, lng: 78.4, battery: 55 })).toMatchObject({ lat: 17.4, lng: 78.4, battery: 55 });
+  });
+  it("gives clients a rounded position and no battery", () => {
+    const c = d.clientDevice(tab("t", d.readHealth({ lat: 17.44831, lng: 78.37414, battery: 50 })));
+    expect(c).toMatchObject({ lat: 17.45, lng: 78.37 }); expect(c).not.toHaveProperty("battery");
+  });
 });
 describe("reach", () => {
   const data = { tablets: [tab("t1"), tab("t2"), tab("t3")], areas: [{ id: "a1", name: "One", devices: ["t1", "t2"] }, { id: "a2", name: "Two", devices: ["t2", "gone"] }] };

@@ -1,40 +1,67 @@
-# Qwick Ads Admin
+# Qwick Ads admin panel
 
-Admin panel for Qwick Ads: tablets in cabs, the video campaigns they play, areas, and reports for clients.
+Runs video campaigns on tablets inside cabs: campaigns, tablets, areas, analytics, QR codes and client reports.
 
-## Run it
+| Part | What it is |
+| --- | --- |
+| `src/` | The panel. React and TypeScript, built with Vite. |
+| `public/api/` | The server: one PHP file and a MySQL schema. Runs on Hostinger web hosting. |
+| `/qr` | Public page where brands make QR codes. |
+| `/report/<campaign>` | Report for a client. Anyone with the link can open it. |
+| `/q/<campaign>` | The address inside a campaign's QR code. Counts the scan, then opens the campaign link. |
+
+## Work on it
 
 ```
 npm install
-npm run dev      # open the address it prints
-npm test
-npm run build    # output goes to dist/
+npm run dev        # demo data, kept in this browser only
+npm test           # figures, forms, QR codes and pages
+npm run build:live # the version for Hostinger, in dist/
+npm run test:api   # real PHP and MariaDB in Docker. Build first, and start from an empty database:
+                   # docker compose -f test/server/compose.yml down
 ```
 
-It starts on demo data, kept in the browser. Nothing reaches the live database or a real cab.
+## Put it on Hostinger
 
-## Host it on Hostinger
+1. Create the website and a MySQL database for it.
+2. Put `qwick-config.php` one folder **above** `public_html`, where no browser can reach it:
+   ```php
+   <?php
+   return ['url' => 'https://<address>', 'db_host' => '127.0.0.1', 'db_name' => '', 'db_user' => '', 'db_password' => '', 'setup_code' => ''];
+   ```
+   Never put this file in the repository.
+3. Upload everything in `dist/` to `public_html`, including `.htaccess`.
+4. Create the tables: `php public_html/api/install.php`. It is safe to run again.
+5. Open the panel and create the first admin with the setup code. The code stops working after that.
 
-Upload the contents of `dist/` to the site's `public_html`. The included `.htaccess` makes page links work.
-Use a separate address such as `admin.qwickads.com`, not the main website.
+Printed QR codes contain the panel's address, so do not change the address after codes are in use.
 
-## Connect the live database
+## What the tablet app must do
 
-Do these in order. The tablets use the same Firebase project, so test with one tablet before all of them.
+All requests are `POST` with JSON. Times are milliseconds. Days and hours are counted in India time.
 
-1. Get the Android app's source and confirm how it signs in, and which fields it reads and writes.
-2. In Firebase Authentication, turn on email and password sign-in and create the admin accounts.
-3. Give each admin account the custom claim `admin: true`. The panel refuses accounts without it.
-4. Write Firestore rules that allow admin changes only with that claim, let tablets do only what the app needs,
-   and allow public reads of single `campaigns` and `areas` documents if client report links are used.
-   Hiding or replacing the old panel does not protect the database. The rules do.
-5. Copy `.env.example` to `.env`, fill it in, set `VITE_DATA_SOURCE=firestore`, and build again.
+**Connect once.** The admin adds the tablet in the panel and gets a code that works once, for 24 hours.
 
-Check with the Android app that it obeys `isActive: false`, because Pause relies on it.
+`POST /api/tablet/pair` with `{"id": "hyd-cab-042", "code": "ABCD2345"}` returns `{"tabletId", "key"}`.
+Store the key safely on the tablet and send it as the header `X-Tablet-Key` from then on.
 
-## Differences from the old panel
+**Every 5 minutes**, and when the internet comes back: `POST /api/tablet/sync`
 
-- Plays are the recorded number. The old panel doubled them.
-- Editing a campaign keeps its schedule. The old panel restarted it on every save.
-- Saves send only the changed fields, so they cannot overwrite plays recorded by tablets meanwhile.
-- "Online" is now "Active today", because the data only records the day a tablet last played.
+```json
+{
+  "version": "the version from the last reply, or empty",
+  "status": { "model": "Lenovo Tab M8", "androidVersion": "11", "appVersion": "2.0.1", "network": "4G",
+              "battery": 81, "charging": true, "lat": 17.4483, "lng": 78.3741, "locationAt": 1798022468249 },
+  "batchId": "a new random id for each batch",
+  "plays": [{ "campaignId": "…", "videoId": "v1a2b3c4d", "at": 1798022468249, "count": 1 }]
+}
+```
+
+The reply is `{"now", "counted", "version", "playlist", "nextSyncSeconds"}`.
+
+- `playlist` is `null` when nothing changed. Otherwise it is the complete list to play. **Delete every downloaded video that is not in it.** This is how paused, finished and deleted ads leave the tablet.
+- Each campaign has `campaignId`, `endsAt` (stop at that time even without internet; 0 means no end), `scanUrl` (show it as the QR code; `null` means no code) and `videos` with `id` and `url`.
+- Keep plays on the tablet until the server answers. If there is no answer, send the same batch again with the **same** `batchId`. It is counted once.
+- Count a play when a video finishes. Send at most 5,000 entries at once.
+- Error 401 means the tablet was removed or connected again elsewhere: ask for a new pairing code.
+- A tablet shows as online for 12 minutes after its last sync.
