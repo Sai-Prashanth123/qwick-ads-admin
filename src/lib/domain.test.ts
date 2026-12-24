@@ -7,7 +7,7 @@ const camp = (o: Record<string, unknown> = {}) => d.readCampaign("c", {
   name: "A", videoUrls: ["https://x.in/a.mp4"], areaIds: ["a1"], durationValue: 3, durationUnit: "days",
   createdAt: now - d.DAY, startDate: now - d.DAY, endDate: now + 2 * d.DAY, totalViews: 100, targetViews: d.NO_TARGET, ...o,
 });
-const draft = (o: Partial<d.CampaignDraft> = {}): d.CampaignDraft => ({ name: " B ", videoUrls: ["https://x.in/b.mp4"], areaIds: ["a1"], durationValue: 3, durationUnit: "days", target: null, link: "", ...o });
+const draft = (o: Partial<d.CampaignDraft> = {}): d.CampaignDraft => ({ name: " B ", videoUrls: ["https://x.in/b.mp4"], adLinks: [], areaIds: ["a1"], durationValue: 3, durationUnit: "days", target: null, link: "", ...o });
 
 describe("plays", () => {
   it("shows the recorded count, never doubled", () => expect(d.playsToday(tab("t"), "2026-12-23")).toBe(5));

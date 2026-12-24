@@ -1,5 +1,5 @@
-import { addDuration, DAY, dateKey, HOUR, NO_TARGET, readHealth, sumPlays, type AppData, type Campaign, type Tablet, type Unit } from "./domain";
-import { creativeId, type Day } from "./stats";
+import { addDuration, creativeId, DAY, dateKey, HOUR, NO_TARGET, readHealth, sumPlays, type AppData, type Campaign, type Tablet, type Unit } from "./domain";
+import type { Day } from "./stats";
 
 /** Shares out a whole number by weight, so the parts always add up to it. */
 function split(total: number, weights: number[]): number[] {
@@ -44,7 +44,7 @@ export function demoData(now = Date.now()): AppData {
   const clip = (n: string) => `${globalThis.location?.origin ?? "https://demo.test"}/demo/${n}.mp4`;
   const c = (id: string, name: string, clips: string[], areaIds: string[], startAgo: number, value: number, unit: Unit, totalViews: number, link: string, target = NO_TARGET, isActive = true): Campaign => {
     const startDate = now - startAgo, videoUrls = clips.map(clip);
-    return { id, name, videoUrls, videoUrl: videoUrls[0], areaIds, areaId: areaIds[0], durationValue: value, durationUnit: unit, isActive, createdAt: startDate, startDate, endDate: addDuration(startDate, value, unit), totalViews, targetViews: target, checkoutUrl: link && `https://example.com/${link}` };
+    return { id, name, videoUrls, videoUrl: videoUrls[0], areaIds, areaId: areaIds[0], durationValue: value, durationUnit: unit, isActive, createdAt: startDate, startDate, endDate: addDuration(startDate, value, unit), totalViews, targetViews: target, checkoutUrl: link && `https://example.com/${link}`, adLinks: {} };
   };
   const campaigns = [
       c("demo-tyre", "Highway Tyre House", ["tyres"], ["area-hitec", "area-gachi"], 5 * DAY, 2, "weeks", 6420, "tyres", 15000),
@@ -57,6 +57,8 @@ export function demoData(now = Date.now()): AppData {
       c("demo-eye", "Clear Sight Eye Care", ["dental"], ["all"], 24 * DAY, 10, "days", 11260, "eye-camp"),
       c("demo-flats", "Greenfield Homes", ["flats"], ["area-retired"], DAY, 12, "days", 0, "flats", 6000),
   ];
+  // The two ads of Annapurna Meals lead to different pages.
+  const meals = campaigns.find((x) => x.id === "demo-tiffin")!; meals.adLinks = { [creativeId(meals.videoUrls[1])]: "https://example.com/filter-coffee" };
   const scans: [string, number, string][] = [["demo-tiffin", 3, "Android"], ["demomenu", 11, "Android"], ["demo-coffee", 26, "iPhone"], ["demo-tiffin", 41, "Android"], ["democall", 95, "Android"], ["demo-tyre", 130, "Android"], ["demomenu", 210, "iPhone"], ["demo-dental", 340, "Android"]];
   const recent = scans.map(([codeId, m, device], i) => ({ id: 100 - i, codeId, at: now - m * 60_000, device, ...(codeId.startsWith("demo-") ? { videoId: creativeId(campaigns.find((c) => c.id === codeId)!.videoUrl), tabletId: ids[i] } : {}) }));
   const codes: AppData["codes"] = [
@@ -64,8 +66,9 @@ export function demoData(now = Date.now()): AppData {
     { id: "democall", name: "Tyre house phone sticker", kind: "call", fields: { phone: "98765 43210" }, target: "tel:+919876543210", createdAt: now - 4 * DAY, scans: 19 },
   ];
   const days = demoDays(campaigns, sumPlays(tablets, key(0)), now);
-  const adScans = Object.fromEntries(campaigns.map((c) => { const n = days.filter((d) => d.campaignId === c.id).reduce((a, d) => a + d.scans, 0), vs = c.videoUrls.map(creativeId), first = Math.ceil(n * 0.9 * (vs.length > 1 ? 0.6 : 1)); return [c.id, Object.fromEntries(vs.map((v, i) => [v, i ? Math.floor(n * 0.9) - Math.min(first, Math.floor(n * 0.9)) : Math.min(first, Math.floor(n * 0.9))]))]; }));
-  return { codes, recent, lastScans: Object.fromEntries([...recent].reverse().map((s) => [s.codeId, s.at])), tablets, areas, campaigns, days, adScans };
+  const adScans: AppData["adScans"] = {};
+  days.forEach((d) => Object.entries(d.adScans).forEach(([v, n]) => { const by = adScans[d.campaignId] ??= {}; by[v] = (by[v] ?? 0) + n; }));
+  return { codes, recent, lastScans: Object.fromEntries([...recent].reverse().flatMap((s) => [[s.codeId, s.at], ...("videoId" in s ? [[`${s.codeId}/${s.videoId}`, s.at]] : [])])), tablets, areas, campaigns, days, adScans, mapsKey: "" };
 }
 
 /** Day by day figures that add up to each campaign's total, and to the tablets' plays today. */
@@ -84,7 +87,7 @@ function demoDays(campaigns: Campaign[], playedToday: number, now: number): Day[
     return dates.map((d, i) => {
       const live = dateKey(d) === dateKey(new Date(now)), busy = BUSY.map((w, h) => (live && h > hour ? 0 : w * (0.85 + 0.3 * Math.abs(Math.sin(h * 1.7 + i + n)))));
       const per = split(plays[i], c.videoUrls.map((_, v) => (v ? 0.62 : 1)));
-      return { date: dateKey(d), campaignId: c.id, plays: plays[i], scans: scans[i], videos: Object.fromEntries(c.videoUrls.map((u, v) => [creativeId(u), per[v]])), hours: split(plays[i], busy), scanHours: split(scans[i], busy) };
+      return { date: dateKey(d), campaignId: c.id, plays: plays[i], scans: scans[i], videos: Object.fromEntries(c.videoUrls.map((u, v) => [creativeId(u), per[v]])), adScans: Object.fromEntries(split(scans[i], c.videoUrls.map((_, v) => (v ? 0.55 : 1))).map((n, v) => [creativeId(c.videoUrls[v]), n])), hours: split(plays[i], busy), scanHours: split(scans[i], busy) };
     });
   });
 }

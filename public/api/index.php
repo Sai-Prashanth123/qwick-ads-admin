@@ -135,9 +135,12 @@ function areas(): array {
     foreach (q('SELECT area_id, tablet_id FROM area_tablets ORDER BY tablet_id') as $r) $in[$r['area_id']][] = $r['tablet_id'];
     return array_map(fn($a) => ['id' => $a['id'], 'name' => $a['name'], 'devices' => $in[$a['id']] ?? []], q('SELECT id, name FROM areas ORDER BY created_at, id')->fetchAll());
 }
+/** Where each ad's own QR code leads: video id => link. Ads that are not in it use the campaign's link. */
+function adLinks(array $c): array { return json_decode($c['ad_links'] ?? '', true) ?: []; }
 function campaignOut(array $c): array {
     $videos = json_decode($c['video_urls'], true) ?: []; $areas = json_decode($c['area_ids'], true) ?: ['all'];
-    return ['id' => $c['id'], 'name' => $c['name'], 'videoUrls' => $videos, 'areaIds' => $areas, 'checkoutUrl' => $c['checkout_url'],
+    $links = array_intersect_key(adLinks($c), array_flip(array_map(videoId(...), $videos)));
+    return ['id' => $c['id'], 'name' => $c['name'], 'videoUrls' => $videos, 'areaIds' => $areas, 'checkoutUrl' => $c['checkout_url'], 'adLinks' => (object) $links,
         'durationValue' => (int) $c['duration_value'], 'durationUnit' => $c['duration_unit'], 'isActive' => (bool) $c['is_active'],
         'createdAt' => (int) $c['created_at'], 'startDate' => (int) $c['start_date'], 'endDate' => (int) $c['end_date'], 'totalViews' => (int) $c['total_views'], 'targetViews' => (int) $c['target_views']];
 }
@@ -149,17 +152,24 @@ function days(?string $campaign = null, int $back = HISTORY_DAYS): array {
         $s = q("SELECT campaign_id, day, hour, n, $video FROM $table WHERE $where", $args); $s->setFetchMode(PDO::FETCH_NUM);
         foreach ($s as [$c, $d, $h, $n, $v]) {
             $k = "$d/$c"; $n = (int) $n;
-            $out[$k] ??= ['date' => $d, 'campaignId' => $c, 'plays' => 0, 'scans' => 0, 'videos' => [], 'hours' => $none, 'scanHours' => $none];
+            $out[$k] ??= ['date' => $d, 'campaignId' => $c, 'plays' => 0, 'scans' => 0, 'videos' => [], 'adScans' => [], 'hours' => $none, 'scanHours' => $none];
             $out[$k][$table] += $n; $out[$k][$by][$h] += $n;
             if ($v !== '') $out[$k]['videos'][$v] = ($out[$k]['videos'][$v] ?? 0) + $n;
         }
     }
+    // Scans of each ad. India time is 19800 seconds ahead.
+    $args[0] = strtotime($from) * 1000;
+    foreach (q("SELECT code_id, video_id, FLOOR((at + 19800000) / 86400000) d, COUNT(*) n FROM scan_log WHERE video_id <> '' AND at >= ?" . ($campaign === null ? '' : ' AND code_id = ?') . ' GROUP BY code_id, video_id, d', $args) as $r) {
+        $k = gmdate('Y-m-d', (int) $r['d'] * 86400) . "/{$r['code_id']}";
+        if (isset($out[$k])) $out[$k]['adScans'][$r['video_id']] = (int) $r['n'];
+    }
     ksort($out);
-    foreach ($out as &$d) $d['videos'] = (object) $d['videos'];
+    foreach ($out as &$d) { $d['videos'] = (object) $d['videos']; $d['adScans'] = (object) $d['adScans']; }
     return array_values($out);
 }
 
-function everything(int $back = HISTORY_DAYS): array { return ['tablets' => tablets(), 'areas' => areas(), 'campaigns' => array_map(campaignOut(...), q('SELECT * FROM campaigns ORDER BY created_at DESC, id')->fetchAll()), 'days' => days(null, $back), 'codes' => codes(), 'recent' => recentScans(), 'lastScans' => lastScans(), 'adScans' => adScans()]; }
+function everything(int $back = HISTORY_DAYS): array { return ['tablets' => tablets(), 'areas' => areas(), 'campaigns' => array_map(campaignOut(...), q('SELECT * FROM campaigns ORDER BY created_at DESC, id')->fetchAll()), 'days' => days(null, $back), 'codes' => codes(), 'recent' => recentScans(), 'lastScans' => lastScans(), 'adScans' => adScans(), 'mapsKey' => setting('maps_key')]; }
+function setting(string $name): string { return one('SELECT value FROM settings WHERE name = ?', [$name])['value'] ?? ''; }
 
 /* ---- checking changes ---- */
 /** Turns the sent fields into columns. Only fields that were sent are touched, so plays counted meanwhile are never overwritten. */
@@ -180,6 +190,16 @@ function campaignCols(array $b): array {
         $o['area_ids'] = json_encode($a);
     }
     if (array_key_exists('checkoutUrl', $b)) { $l = text($b['checkoutUrl'], 2001); if ($l !== '' && !webLink($l)) fail(422, 'The campaign link must be a full web link, starting with https://'); $o['checkout_url'] = $l; }
+    if (array_key_exists('adLinks', $b)) {
+        $l = [];
+        foreach (is_array($b['adLinks']) ? array_slice($b['adLinks'], 0, 50, true) : [] as $v => $u) {
+            $u = text($u, 2001); if ($u === '' || !preg_match('/^v[0-9a-f]{8}$/', (string) $v)) continue;
+            if (!webLink($u)) fail(422, "Every ad's QR code needs a full web link, starting with https://");
+            if (str_starts_with(strtolower($u), strtolower(scanUrl('')))) fail(422, 'This QR code already belongs to Qwick Ads. Use the page it opens instead.'); // it would lead back to itself
+            $l[$v] = $u;
+        }
+        $o['ad_links'] = json_encode((object) $l, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
     if (array_key_exists('durationUnit', $b)) { if (!in_array($b['durationUnit'], UNITS, true)) fail(422, 'Choose a duration.'); $o['duration_unit'] = $b['durationUnit']; }
     if (array_key_exists('durationValue', $b)) $o['duration_value'] = whole($b['durationValue'], 1, 1000) ?? fail(422, 'Enter a duration from 1 to 1000.');
     if (array_key_exists('targetViews', $b)) $o['target_views'] = whole($b['targetViews'], 1, NO_TARGET) ?? fail(422, 'Enter a whole number for the target.');
@@ -227,8 +247,10 @@ function playlist(string $tablet): array {
     foreach (q('SELECT * FROM campaigns WHERE is_active = 1 AND (end_date = 0 OR end_date > ?) AND (target_views = 0 OR target_views >= ? OR total_views < target_views) ORDER BY start_date, id', [now(), NO_TARGET]) as $r) {
         $c = campaignOut($r);
         if ($c['areaIds'] !== ['all'] && !array_intersect($c['areaIds'], $mine)) continue;
-        $list[] = ['campaignId' => $c['id'], 'name' => $c['name'], 'endsAt' => $c['endDate'], 'scanUrl' => $c['checkoutUrl'] === '' ? null : scanUrl($c['id']),
-            'videos' => array_map(fn($u) => ['id' => videoId($u), 'url' => $u], $c['videoUrls'])];
+        $links = (array) $c['adLinks']; $code = scanUrl($c['id']);
+        $videos = array_map(fn($u) => ['id' => $v = videoId($u), 'url' => $u, 'scanUrl' => ($links[$v] ?? $c['checkoutUrl']) === '' ? null : $code], $c['videoUrls']);
+        // App 2.0.0 reads only the campaign's address, so there it is given when every ad's code leads somewhere.
+        $list[] = ['campaignId' => $c['id'], 'name' => $c['name'], 'endsAt' => $c['endDate'], 'scanUrl' => in_array(null, array_column($videos, 'scanUrl'), true) ? null : $code, 'videos' => $videos];
     }
     return $list;
 }
@@ -292,7 +314,15 @@ function codes(): array {
 }
 /** The newest scans of campaign codes and other codes together. */
 function recentScans(): array { return array_map(fn($s) => ['id' => (int) $s['id'], 'codeId' => $s['code_id'], 'at' => (int) $s['at'], 'device' => $s['device'], 'videoId' => $s['video_id'], 'tabletId' => $s['tablet_id']], q('SELECT * FROM scan_log ORDER BY at DESC, id DESC LIMIT 50')->fetchAll()); }
-function lastScans(): object { return (object) array_map('intval', q('SELECT code_id, MAX(at) FROM scan_log GROUP BY code_id')->fetchAll(PDO::FETCH_KEY_PAIR)); }
+/** Time of the last scan of each code or campaign, and of each ad as "campaign/ad". */
+function lastScans(): object {
+    $o = [];
+    foreach (q('SELECT code_id, video_id, MAX(at) at FROM scan_log GROUP BY code_id, video_id') as $r) {
+        $o[$r['code_id']] = max($o[$r['code_id']] ?? 0, (int) $r['at']);
+        if ($r['video_id'] !== '') $o["{$r['code_id']}/{$r['video_id']}"] = (int) $r['at'];
+    }
+    return (object) $o;
+}
 /** Scans of each ad: campaign id, then video id, then the count. Codes on paper name no ad, so these can add up to less than the campaign's scans. */
 function adScans(?string $campaign = null): object {
     $o = [];
@@ -315,10 +345,12 @@ function newCodeId(): string {
     do { $id = ''; for ($i = 0; $i < 8; $i++) $id .= $abc[random_int(0, 30)]; } while (one('SELECT id FROM codes WHERE id = ? UNION SELECT id FROM campaigns WHERE id = ?', [$id, $id]));
     return $id;
 }
+/** The ad named in a scanned code, or nothing. */
+function scannedAd(): string { return is_string($_GET['a'] ?? null) && preg_match('/^v[0-9a-f]{8}$/', $_GET['a']) ? $_GET['a'] : ''; }
 /** What a scanned code opens, or null when it is not in use. */
 function scanTarget(string $id): ?array {
-    $c = one('SELECT name, checkout_url FROM campaigns WHERE id = ?', [$id]);
-    if ($c) return webLink($c['checkout_url']) ? ['url' => $c['checkout_url'], 'kind' => 'campaign', 'name' => $c['name']] : null;
+    $c = one('SELECT name, checkout_url, ad_links FROM campaigns WHERE id = ?', [$id]);
+    if ($c) { $u = adLinks($c)[scannedAd()] ?? $c['checkout_url']; return webLink($u) ? ['url' => $u, 'kind' => 'campaign', 'name' => $c['name']] : null; }
     $c = one('SELECT name, kind, target FROM codes WHERE id = ?', [$id]);
     return $c ? ['url' => $c['target'], 'kind' => $c['kind'], 'name' => $c['name']] : null;
 }
@@ -330,7 +362,7 @@ function countScan(string $id): ?array {
     if (preg_match('/bot|crawl|spider|preview|facebookexternalhit|whatsapp\/|slurp|curl|wget|python-requests/i', $ua) || str_contains(strtolower($_SERVER['HTTP_SEC_PURPOSE'] ?? ''), 'prefetch')) return $t;
     $device = preg_match('/iPhone|iPod/', $ua) ? 'iPhone' : (str_contains($ua, 'iPad') ? 'iPad' : (str_contains($ua, 'Android') ? 'Android' : 'Computer'));
     // A code on a tablet's screen also says which ad was showing and where. Anything else in the address is ignored.
-    $ad = is_string($_GET['a'] ?? null) && preg_match('/^v[0-9a-f]{8}$/', $_GET['a']) ? $_GET['a'] : ''; $tablet = is_string($_GET['t'] ?? null) && validId($_GET['t']) && one('SELECT id FROM tablets WHERE id = ?', [$_GET['t']]) ? $_GET['t'] : '';
+    $ad = scannedAd(); $tablet = is_string($_GET['t'] ?? null) && validId($_GET['t']) && one('SELECT id FROM tablets WHERE id = ?', [$_GET['t']]) ? $_GET['t'] : '';
     try {
         atomic(function () use ($id, $t, $device, $ad, $tablet) {
             if ($t['kind'] === 'campaign') q('INSERT INTO scans (campaign_id, day, hour, n) VALUES (?, ?, ?, 1) ON DUPLICATE KEY UPDATE n = n + 1', [$id, date('Y-m-d'), (int) date('G')]);
@@ -388,6 +420,10 @@ function route(string $m, string $path): mixed {
         /* the panel */
         case 'GET data': admin(); return everything(isset($_GET['recent']) ? 2 : HISTORY_DAYS); // after a save the panel only needs the latest days
         case 'GET tablets': admin(); return tablets();
+        case 'POST settings':
+            admin(); $k = text(body()['mapsKey'] ?? '', 200);
+            if ($k !== '' && !preg_match('/^[A-Za-z0-9_-]{30,80}$/', $k)) fail(422, 'This does not look like a Google Maps key. It is about 39 letters and numbers and starts with AIza.');
+            q("INSERT INTO settings (name, value) VALUES ('maps_key', ?) ON DUPLICATE KEY UPDATE value = VALUES(value)", [$k]); return null;
         case 'POST campaigns':
             admin(); $b = body(); $new = newId($b['id'] ?? '');
             foreach (['name', 'videoUrls', 'areaIds', 'durationValue', 'durationUnit', 'endDate', 'targetViews'] as $k) if (!array_key_exists($k, $b)) fail(422, 'Some details of the campaign are missing.');
@@ -424,7 +460,7 @@ function route(string $m, string $path): mixed {
             $row = one('SELECT * FROM campaigns WHERE id = ?', [$id]) ?? fail(404, 'Report not found.'); $c = campaignOut($row); $all = $c['areaIds'] === ['all'];
             $areas = $all ? [] : array_values(array_filter(areas(), fn($a) => in_array($a['id'], $c['areaIds'], true))); $mine = array_merge([], ...array_column($areas, 'devices'));
             $devices = array_values(array_filter(tablets(), fn($t) => $all || in_array($t['id'], $mine, true)));
-            return ['campaign' => $c, 'areas' => $areas, 'days' => days($id), 'adScans' => adScans($id)->{$id} ?? (object) [], 'devices' => array_map(fn($t) => ['id' => $t['id'], 'model' => $t['model'], 'lastSeenAt' => $t['lastSeenAt'], 'lat' => $t['lat'] === null ? null : round($t['lat'], 2), 'lng' => $t['lng'] === null ? null : round($t['lng'], 2)], $devices)];
+            return ['campaign' => $c, 'areas' => $areas, 'days' => days($id), 'mapsKey' => setting('maps_key'), 'adScans' => adScans($id)->{$id} ?? (object) [], 'devices' => array_map(fn($t) => ['id' => $t['id'], 'model' => $t['model'], 'lastSeenAt' => $t['lastSeenAt'], 'locationAt' => $t['locationAt'], 'lat' => $t['lat'] === null ? null : round($t['lat'], 2), 'lng' => $t['lng'] === null ? null : round($t['lng'], 2)], $devices)];
         case 'POST scan/*': return countScan($id) ?? ['url' => null];
 
         /* the app on the tablet */
@@ -453,6 +489,14 @@ function send(int $status, mixed $data): void {
     header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store'); header('X-Content-Type-Options: nosniff');
     echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
 }
+/**
+ * Tablets look at this small file every few seconds, and sync at once when it has changed.
+ * The web server hands it out by itself, so the looking costs no PHP and no database. Without it they still sync every two minutes.
+ */
+function pulse(): void {
+    $f = dirname(__DIR__) . '/pulse.txt'; $new = "$f." . bin2hex(random_bytes(4));
+    if (@file_put_contents($new, bin2hex(random_bytes(8))) === false || !@rename($new, $f)) { @unlink($new); error_log('Qwick Ads: pulse.txt could not be written'); }
+}
 header_remove('X-Powered-By');
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 try {
@@ -464,6 +508,7 @@ try {
         http_response_code($page ? 200 : 404); header('Content-Type: text/html; charset=utf-8'); readfile(dirname(__DIR__) . '/index.html'); exit; // the panel shows "no longer in use"
     }
     $r = route($_SERVER['REQUEST_METHOD'], preg_replace('#^/api#', '', $path));
+    if ($_SERVER['REQUEST_METHOD'] !== 'GET' && preg_match('#^/api/(campaigns|areas|tablets)(/|$)#', $path)) pulse(); // after the change is stored, never before
     // A save from the panel brings the new data back with it, so every page can show it without asking again.
     if (isset($_GET['fresh']) && $_SERVER['REQUEST_METHOD'] !== 'GET' && currentAdmin()) $r = ['value' => $r, 'data' => everything(2)];
     send(200, $r);

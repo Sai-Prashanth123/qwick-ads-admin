@@ -1,17 +1,17 @@
 import { Phone } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { Brand } from "../components/Shell";
 import { source, type Scanned } from "../lib/source";
 
 const running = new Map<string, Promise<Scanned | null>>();
 /** One count per opening of the page, even if the page draws itself twice. */
-const scanOnce = (id: string) => { let p = running.get(id); if (!p) { p = source.scan(id); running.set(id, p); } return p; };
+const scanOnce = (id: string, ad: string) => { let p = running.get(id); if (!p) { p = source.scan(id, ad); running.set(id, p); } return p; };
 
 /** Where a QR code lands: it counts the scan, then moves straight on to the link, or shows the number or text. */
 export function Scan() {
-  const { id = "" } = useParams(), [state, setState] = useState<"wait" | "none" | "failed" | Scanned>("wait");
-  const go = () => { setState("wait"); scanOnce(id).then((s) => { if (!s) setState("none"); else if (s.kind === "call" || s.kind === "text") { setState(s); if (s.kind === "call") location.href = s.url; } else location.replace(s.url); }, () => { running.delete(id); setState("failed"); }); };
+  const { id = "" } = useParams(), [q] = useSearchParams(), [state, setState] = useState<"wait" | "none" | "failed" | Scanned>("wait");
+  const go = () => { setState("wait"); scanOnce(id, q.get("a") ?? "").then((s) => { if (!s) setState("none"); else if (s.kind === "call" || s.kind === "text") { setState(s); if (s.kind === "call") location.href = s.url; } else location.replace(s.url); }, () => { running.delete(id); setState("failed"); }); };
   useEffect(() => { document.title = "Qwick Ads"; go(); }, [id]);
   return <main className="landing-scan"><Brand />
     {state === "wait" ? <p role="status">Opening the page</p>

@@ -3,7 +3,7 @@ services:
   web:
     build: .
     ports: ["127.0.0.1:5280:80"]
-    volumes: ["../../dist:/srv/public_html:ro", "./qwick-config.php:/srv/qwick-config.php:ro"]
+    volumes: ["../../dist:/srv/public_html", "./qwick-config.php:/srv/qwick-config.php:ro"]
     depends_on: { db: { condition: service_healthy } }
   db:
     image: mariadb:11.4

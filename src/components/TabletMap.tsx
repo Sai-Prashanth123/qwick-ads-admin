@@ -1,10 +1,10 @@
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
 import { useEffect, useRef } from "react";
-import { ago, linkOf, plural, type Tablet } from "../lib/domain";
+import { ago, linkOf, plural, type ClientDevice } from "../lib/domain";
 
 export interface Zone { id: string; name: string; tablets: string[] }
-interface Props { tablets: Tablet[]; now: number; onOpen?(id: string): void; zones?: Zone[]; /** The zone to zoom in on. */ zone?: string; onZone?(id: string): void; small?: boolean }
+interface Props { tablets: ClientDevice[]; now: number; onOpen?(id: string): void; zones?: Zone[]; /** The zone to zoom in on. */ zone?: string; onZone?(id: string): void; small?: boolean }
 
 /** Last known positions on OpenStreetMap streets. The lists hold the same information as text. */
 export default function TabletMap({ tablets, now, onOpen, zones, zone, onZone, small }: Props) {
@@ -23,7 +23,7 @@ export default function TabletMap({ tablets, now, onOpen, zones, zone, onZone, s
   }, []);
   useEffect(() => {
     const m = map.current, g = layer.current; if (!m || !g) return;
-    const placed = tablets.filter((t) => t.lat !== null && t.lng !== null), at = (t: Tablet) => L.latLng(t.lat!, t.lng!), say = (text: string) => { const e = document.createElement("span"); e.textContent = text; return e; };
+    const placed = tablets.filter((t) => t.lat !== null && t.lng !== null), at = (t: ClientDevice) => L.latLng(t.lat!, t.lng!), say = (text: string) => { const e = document.createElement("span"); e.textContent = text; return e; };
     draw.current = () => {
       g.clearLayers(); const zoom = m.getZoom();
       // From far away the areas of a city lie on top of each other, so they show from city level on.
@@ -34,7 +34,7 @@ export default function TabletMap({ tablets, now, onOpen, zones, zone, onZone, s
         L.tooltip({ permanent: true, direction: "top", className: "zone-name" }).setLatLng(top).setContent(say(`${z.name}, ${plural(z.tablets.length, "tablet")}`)).addTo(g);
       });
       // Tablets too close to tell apart become one number until you zoom in.
-      const groups: { p: L.Point; ts: Tablet[] }[] = [];
+      const groups: { p: L.Point; ts: ClientDevice[] }[] = [];
       placed.forEach((t) => { const p = m.latLngToLayerPoint(at(t)), near = zoom < 15 && groups.find((x) => x.p.distanceTo(p) < 26); if (near) near.ts.push(t); else groups.push({ p, ts: [t] }); });
       groups.forEach(({ ts }) => {
         const t = ts[0], online = ts.filter((x) => linkOf(x, now) === "Online").length;

@@ -27,7 +27,7 @@ await test("setup needs the code, a strong password, and works once", async () =
   const c = r.headers.get("set-cookie"); assert.match(c, /HttpOnly/i); assert.match(c, /SameSite=Strict/i); cookie = c.split(";")[0];
   await refused(409, "POST", "setup", { code: "LOCAL-TEST", email: "b@test.in", password: pw });
   assert.deepEqual(await ok("GET", "session"), { email: "a@test.in", needsSetup: false, data: null });
-  assert.deepEqual(Object.keys((await ok("GET", "session?data=1")).data), ["tablets", "areas", "campaigns", "days", "codes", "recent", "lastScans", "adScans"]);
+  assert.deepEqual(Object.keys((await ok("GET", "session?data=1")).data), ["tablets", "areas", "campaigns", "days", "codes", "recent", "lastScans", "adScans", "mapsKey"]);
   assert.equal((await ok("GET", "session?data=1", undefined, { jar: false })).data, null);
 });
 await test("requests from other websites are refused", async () => { await refused(403, "POST", "areas", { id: "x", name: "X" }, { headers: { "X-Qwick": "" } }); });
@@ -65,7 +65,7 @@ await test("campaign link is saved, kept on other edits, changed and cleared", a
 let list;
 await test("heartbeat: status, position and playlist", async () => {
   list = await sync({ status: { model: "Lenovo Tab M8", androidVersion: "11", appVersion: "2.0.1", network: "4G", battery: 81.4, charging: true, lat: 17.44831, lng: 78.37414, locationAt: Date.now() } });
-  assert.equal(list.playlist.length, 1); assert.deepEqual(list.playlist[0].videos[0], { id: list.playlist[0].videos[0].id, url: "https://x.in/a.mp4" }); assert.match(list.playlist[0].scanUrl, /\/q\//);
+  assert.equal(list.playlist.length, 1); assert.deepEqual(list.playlist[0].videos[0], { id: list.playlist[0].videos[0].id, url: "https://x.in/a.mp4", scanUrl: list.playlist[0].scanUrl }); assert.match(list.playlist[0].scanUrl, /\/q\//);
   const t = (await ok("GET", "tablets")).find((x) => x.id === "hyd-cab-1"); assert.equal(t.battery, 81); assert.equal(t.charging, true); assert.equal(t.lat, 17.44831); assert.ok(Date.now() - t.lastSeenAt < 5000);
   assert.equal((await sync({ version: list.version })).playlist, null);
   await sync({ status: { battery: 900, lat: 500, lng: 1, model: 5 } }); const u = (await ok("GET", "tablets")).find((x) => x.id === "hyd-cab-1"); assert.equal(u.battery, 81); assert.equal(u.lat, 17.44831);
@@ -107,8 +107,37 @@ await test("QR scan opens the link and is counted; previews are not", async () =
   const d = await ok("GET", "data"); assert.equal(d.adScans[c1.id][a], 2); assert.deepEqual(d.recent.slice(0, 4).map((x) => [x.videoId, x.tabletId]), [["", ""], ["", ""], [a, ""], [a, "hyd-cab-1"]]); assert.equal((await ok("GET", `report/${c1.id}`, undefined, { jar: false })).adScans[a], 2);
   const none = await call("GET", "/q/nope", undefined, { jar: false }); assert.equal(none.status, 404); assert.match(none.data, /<div id="root">/);
 });
+await test("each ad has its own QR code, and the campaign adds them up: 120 + 80 + 50 = 250", async () => {
+  const c = camp({ videoUrls: ["https://x.in/1.mp4", "https://x.in/2.mp4", "https://x.in/3.mp4"], checkoutUrl: "" }), ids = c.videoUrls.map((u) => { let h = 0x811c9dc5; for (const b of new TextEncoder().encode(u)) h = Math.imul(h ^ b, 0x01000193) >>> 0; return `v${h.toString(16).padStart(8, "0")}`; });
+  const to = ["https://one.in/menu?x=1&y=2", "https://two.in/", "https://three.in/shop"], scan = (a, q = "&t=hyd-cab-1") => call("GET", `/q/${c.id}${a ? `?a=${a}${q}` : ""}`, undefined, { jar: false, headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 14)" } });
+  for (const l of ["javascript:alert(1)", "upi://pay?pa=x@y", `${BASE}/q/${c.id}?a=${ids[0]}`, "two.in"]) await refused(422, "POST", "campaigns", { ...c, adLinks: { [ids[0]]: l } });
+  await ok("POST", "campaigns", { ...c, adLinks: { [ids[0]]: to[0], [ids[1]]: to[1], junk: "https://no.in", v00000000: "https://not-in-campaign.in" } });
+  const read = async () => { const d = await ok("GET", "data"); return { c: d.campaigns.find((x) => x.id === c.id), by: d.adScans[c.id] ?? {}, days: d.days.filter((x) => x.campaignId === c.id), last: d.lastScans }; }, mine = async () => (await sync()).playlist.find((x) => x.campaignId === c.id);
+  assert.deepEqual((await read()).c.adLinks, { [ids[0]]: to[0], [ids[1]]: to[1] });
+  let p = await mine(); assert.equal(p.scanUrl, null); assert.equal(p.videos[2].scanUrl, null); assert.match(p.videos[0].scanUrl, /\/q\//); assert.equal((await scan(ids[2])).status, 404); assert.equal((await scan("")).status, 404);
+  await ok("PATCH", `campaigns/${c.id}`, { adLinks: { [ids[0]]: to[0], [ids[1]]: to[1], [ids[2]]: to[2] } }); p = await mine(); assert.ok(p.scanUrl); // the older app shows every ad's code too
+  for (let i = 0; i < 3; i++) assert.equal((await scan(ids[i])).headers.get("location"), to[i]);
+  const more = [119, 79, 49].flatMap((n, i) => Array(n).fill(ids[i])); while (more.length) await Promise.all(more.splice(0, 25).map((a) => scan(a)));
+  const r = await read(); assert.deepEqual(ids.map((i) => r.by[i]), [120, 80, 50]); assert.equal(r.days.reduce((n, d) => n + d.scans, 0), 250); assert.deepEqual(ids.map((i) => r.days.reduce((n, d) => n + (d.adScans[i] ?? 0), 0)), [120, 80, 50]); assert.ok(Date.now() - r.last[`${c.id}/${ids[1]}`] < 60000);
+  const pub = await ok("GET", `report/${c.id}`, undefined, { jar: false }); assert.deepEqual(ids.map((i) => pub.adScans[i]), [120, 80, 50]);
+  await ok("PATCH", `campaigns/${c.id}`, { checkoutUrl: "https://all.in", adLinks: { [ids[0]]: to[0] } }); assert.equal((await scan(ids[1])).headers.get("location"), "https://all.in"); assert.equal((await scan(ids[0])).headers.get("location"), to[0]); assert.equal((await scan("")).headers.get("location"), "https://all.in");
+  await ok("PATCH", `campaigns/${c.id}`, { videoUrls: [c.videoUrls[1]] }); assert.deepEqual((await read()).c.adLinks, {}); assert.equal((await scan(ids[0])).headers.get("location"), to[0]); // a tablet may still show the removed ad for a moment
+  await ok("DELETE", `campaigns/${c.id}`); assert.equal((await scan(ids[0])).status, 404); assert.deepEqual((await read()).by, {});
+});
+await test("tablets are told about a change at once, and only about changes that matter to them", async () => {
+  const look = async () => { const r = await call("GET", "/pulse.txt", undefined, { jar: false }); assert.equal(r.status, 200); assert.match(r.data, /^[0-9a-f]{16}$/); assert.match(r.headers.get("cache-control"), /no-store/); return r.data; }, c = camp();
+  const changes = async (yes, what, f) => { const a = await look(); await f(); assert.equal((await look()) !== a, yes, what); }; await ok("POST", "campaigns", c);
+  await changes(true, "edit", () => ok("PATCH", `campaigns/${c.id}`, { name: "Again" })); await changes(true, "area", () => ok("PATCH", `areas/${area}`, { name: "Gachibowli" })); await changes(true, "delete", () => ok("DELETE", `campaigns/${c.id}`));
+  await changes(false, "refused", () => refused(404, "PATCH", "campaigns/none", { name: "x" })); await changes(false, "sync", () => sync()); await changes(false, "read", () => ok("GET", "data"));
+  await changes(false, "stranger", () => refused(401, "DELETE", "campaigns/x", {}, { jar: false }));
+});
+await test("Google Maps key: only admins set it, reports carry it", async () => {
+  const k = `AIza${"x".repeat(35)}`; await refused(401, "POST", "settings", { mapsKey: k }, { jar: false }); await refused(422, "POST", "settings", { mapsKey: "<script>" });
+  await ok("POST", "settings", { mapsKey: k }); await ok("POST", "settings", { mapsKey: k }); assert.equal((await ok("GET", "data")).mapsKey, k); assert.equal((await ok("GET", `report/${c1.id}`, undefined, { jar: false })).mapsKey, k);
+  await ok("POST", "settings", { mapsKey: "" }); assert.equal((await ok("GET", "data")).mapsKey, "");
+});
 await test("client report: right tablets, rounded position, nothing private", async () => {
-  const r = await ok("GET", `report/${c1.id}`, undefined, { jar: false }); assert.deepEqual(r.devices.map((d) => d.id), ["hyd-cab-1"]); assert.deepEqual(Object.keys(r.devices[0]).sort(), ["id", "lastSeenAt", "lat", "lng", "model"]); assert.equal(r.devices[0].lat, 17.45); assert.equal(r.campaign.totalViews, 108);
+  const r = await ok("GET", `report/${c1.id}`, undefined, { jar: false }); assert.deepEqual(r.devices.map((d) => d.id), ["hyd-cab-1"]); assert.deepEqual(Object.keys(r.devices[0]).sort(), ["id", "lastSeenAt", "lat", "lng", "locationAt", "model"]); assert.equal(r.devices[0].lat, 17.45); assert.equal(r.campaign.totalViews, 108);
   await refused(404, "GET", "report/none", undefined, { jar: false });
 });
 await test("a save brings the new data back, with only the last two days of history", async () => {

@@ -8,7 +8,7 @@ Runs video campaigns on tablets inside cabs: campaigns, tablets, areas, analytic
 | `public/api/` | The server: one PHP file and a MySQL schema. Runs on Hostinger web hosting. |
 | `/qr` | Public page where brands make QR codes. |
 | `/report/<campaign>` | Report for a client. Anyone with the link can open it. |
-| `/q/<campaign>` | The address inside a campaign's QR code. Counts the scan, then opens the campaign link. |
+| `/q/<campaign>` | The address inside a QR code. `?a=<video>` names the ad. Counts the scan, then opens that ad's link, or the campaign link when the ad has none. |
 
 ## Work on it
 
@@ -62,8 +62,13 @@ Store the key safely on the tablet and send it as the header `X-Tablet-Key` from
 The reply is `{"now", "counted", "version", "playlist", "nextSyncSeconds"}`.
 
 - `playlist` is `null` when nothing changed. Otherwise it is the complete list to play. **Delete every downloaded video that is not in it.** This is how paused, finished and deleted ads leave the tablet.
-- Each campaign has `campaignId`, `endsAt` (stop at that time even without internet; 0 means no end), `scanUrl` (show it as the QR code; `null` means no code) and `videos` with `id` and `url`.
+- Each campaign has `campaignId`, `endsAt` (stop at that time even without internet; 0 means no end), `scanUrl` and `videos` with `id`, `url` and each ad's own `scanUrl` (show it as the QR code with `?a=<video id>&t=<tablet id>`; `null` means no code). The campaign's `scanUrl` is only for app 2.0.0.
+- `GET /pulse.txt` is 16 letters that change with every change to campaigns, areas or tablets. The app looks at it every 10 seconds and syncs when it is different.
 - Keep plays on the tablet until the server answers. If there is no answer, send the same batch again with the **same** `batchId`. It is counted once.
 - Count a play when a video finishes. Send at most 5,000 entries at once.
 - Error 401 means the tablet was removed or connected again elsewhere: ask for a new pairing code.
 - A tablet shows as online for 12 minutes after its last sync.
+
+## Google Maps
+
+The maps use OpenStreetMap until a Google Maps key is saved in Settings. Make the key in the client's own Google Cloud account (it needs billing): turn on *Maps JavaScript API* and allow only `https://admin.qwickads.com/*`. If Google refuses the key, the page goes back to OpenStreetMap by itself. Clients see positions rounded to about 1 km; admins see exact ones.

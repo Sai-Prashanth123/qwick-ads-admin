@@ -18,7 +18,7 @@ beforeAll(async () => {
       <MemoryRouter initialEntries={[url]}><Routes><Route path={path} element={el} /></Routes></MemoryRouter></Ctx.Provider>).replaceAll("<!-- -->", "");
   P = { ...(await import("./Dashboard")), ...(await import("./Campaigns")), ...(await import("./Tablets")), ...(await import("./Areas")), ...(await import("./Analytics")), ...(await import("./Settings")), ...(await import("./Report")), ...(await import("./QrCodes")) } as unknown as typeof P;
 });
-const empty: AppData = { tablets: [], areas: [], campaigns: [], days: [], codes: [], recent: [], lastScans: {}, adScans: {} };
+const empty: AppData = { tablets: [], areas: [], campaigns: [], days: [], codes: [], recent: [], lastScans: {}, adScans: {}, mapsKey: "" };
 const cases: [string, string, string, string][] = [
   ["Dashboard", "/", "Campaigns and time left", "No campaigns yet"],
   ["Campaigns", "/campaigns", "Highway Tyre House", "No campaigns yet"],
@@ -33,6 +33,10 @@ const cases: [string, string, string, string][] = [
   ["QrCodes", "/qr-codes", "Counter card, Annapurna Meals", "No QR codes yet"],
   ["Areas", "/areas?view=map", "5 of 6 tablets online", "No areas yet"],
   ["Settings", "/settings", "Reset demo data", "0 tablets"],
+  ["Settings", "/settings", "Google Maps key", "0 tablets"],
+  ["Analytics", "/analytics?tab=qr&range=30", "coffee.mp4", "No campaigns to show"],
+  ["Analytics", "/analytics?tab=tablets", "Where the tablets are", "No tablets yet"],
+  ["QrCodes", "/qr-codes", "Annapurna Meals, ad 2", "No QR codes yet"],
 ];
 it.each(cases)("%s at %s renders with and without data", (name, url, full, none) => {
   const El = P[name];
@@ -43,6 +47,12 @@ it("report shows the exact count, and says when a campaign is gone", () => {
   const El = P.CampaignReport;
   expect(page(<El />, "/campaigns/demo-tyre", demoData(), "/campaigns/:id")).toContain("6,420");
   expect(page(<El />, "/campaigns/nope", demoData(), "/campaigns/:id")).toContain("Campaign not found");
+});
+it("a report shows every ad's own scans, and their total", () => {
+  const data = demoData(), id = "demo-tiffin", ads = data.adScans[id], total = Object.values(ads).reduce((a, b) => a + b, 0), h = page(<P.CampaignReport />, `/campaigns/${id}`, data, "/campaigns/:id");
+  expect(Object.keys(ads)).toHaveLength(2);
+  for (const n of [...Object.values(ads), total]) expect(h).toContain(`>${n}`);
+  expect(h).toContain("example.com/filter-coffee"); expect(h).toContain("All ads together");
 });
 it("the QR code maker opens without signing in", async () => { const { QrMaker } = await import("./QrMaker"); expect(page(<QrMaker />, "/qr", empty)).toContain("UPI payment"); });
 it("a missing area shows as deleted", () => expect(page(<P.CampaignReport />, "/campaigns/demo-flats", demoData(), "/campaigns/:id")).toContain("Deleted area"));

@@ -1,4 +1,6 @@
-import { dateKey, type Campaign } from "./domain";
+import { creativeId, dateKey, type Campaign } from "./domain";
+
+export { creativeId };
 
 /** One campaign on one day. Hours are 0 to 23 in the tablet's own time. */
 export interface Day {
@@ -6,29 +8,22 @@ export interface Day {
   plays: number; scans: number;
   /** Plays per video, keyed by creativeId(url). */
   videos: Record<string, number>;
+  /** Scans of each ad's own code. Scans of a printed campaign code name no ad, so these can add up to less than scans. */
+  adScans: Record<string, number>;
   hours: number[]; scanHours: number[];
 }
 /** How far back the panel loads daily figures. */
 export const HISTORY_DAYS = 90;
 export const RANGES: [string, string][] = [["1", "Today"], ["7", "7 days"], ["30", "30 days"], ["90", "90 days"]];
 
-/**
- * A short, stable id for a video link: FNV-1a (32 bit) over its UTF-8 bytes.
- * The server works it out the same way (videoId in public/api/index.php) and sends it to the tablets.
- */
-export function creativeId(url: string): string {
-  let h = 0x811c9dc5;
-  for (const b of new TextEncoder().encode(url)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
-  return `v${h.toString(16).padStart(8, "0")}`;
-}
 export const fileName = (u: string) => { try { return decodeURIComponent(new URL(u).pathname.split("/").pop() || u); } catch { return u; } };
 
 const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
 const hoursOf = (v: unknown) => Array.from({ length: 24 }, (_, i) => count((v as Record<number, unknown> | null | undefined)?.[i]));
-export const blankDay = (campaignId: string, date: string): Day => ({ date, campaignId, plays: 0, scans: 0, videos: {}, hours: Array(24).fill(0), scanHours: Array(24).fill(0) });
+export const blankDay = (campaignId: string, date: string): Day => ({ date, campaignId, plays: 0, scans: 0, videos: {}, adScans: {}, hours: Array(24).fill(0), scanHours: Array(24).fill(0) });
 export function readDay(campaignId: string, date: string, r: Record<string, unknown> = {}): Day {
-  const v = r.videos && typeof r.videos === "object" ? Object.entries(r.videos).map(([k, n]) => [k, count(n)] as const).filter(([, n]) => n) : [];
-  return { date, campaignId, plays: count(r.plays), scans: count(r.scans), videos: Object.fromEntries(v), hours: hoursOf(r.hours), scanHours: hoursOf(r.scanHours) };
+  const by = (x: unknown) => Object.fromEntries(x && typeof x === "object" ? Object.entries(x).map(([k, n]) => [k, count(n)] as const).filter(([, n]) => n) : []);
+  return { date, campaignId, plays: count(r.plays), scans: count(r.scans), videos: by(r.videos), adScans: by(r.adScans), hours: hoursOf(r.hours), scanHours: hoursOf(r.scanHours) };
 }
 
 export function dayKeys(n: number, endAgo = 0, now = new Date()): string[] {
@@ -70,6 +65,15 @@ export const change = (now: number, then: number | null) => (then ? ((now - then
 export const scanRate = (scans: number, plays: number) => (plays ? (scans / plays) * 1000 : null);
 export const fmtRate = (r: number | null) => (r === null ? "–" : r.toLocaleString("en-IN", { maximumFractionDigits: 1 }));
 
+/**
+ * A campaign's scans: all its ads together, plus scans of codes on paper that name no ad.
+ * Daily figures reach back 90 days, the count for each ad further, so the larger one is right.
+ */
+export function campaignScans(days: Day[], byAd: Record<string, number> = {}) {
+  const ads = Object.values(byAd).reduce((a, b) => a + b, 0), total = Math.max(sum(days, "scans"), ads);
+  return { total, ads, other: total - ads };
+}
+
 /** Average plays for each weekday (Monday first) and two-hour slot, over the days in the range. */
 export function weekGrid(days: Day[], keys: string[]): number[][] {
   const grid = Array.from({ length: 7 }, () => Array<number>(12).fill(0)), seen = Array<number>(7).fill(0);
@@ -80,17 +84,17 @@ export function weekGrid(days: Day[], keys: string[]): number[][] {
   return grid.map((r, i) => r.map((n) => (seen[i] ? n / seen[i] : 0)));
 }
 
-export interface Creative { key: string; id: string; url: string; name: string; campaign: Campaign; plays: number; share: number; trend: number[] }
+export interface Creative { key: string; id: string; url: string; name: string; campaign: Campaign; plays: number; /** Scans of this ad's own QR code. */ scans: number; share: number; trend: number[] }
 /** Plays for each video in each campaign. Plays of a video since taken out of the campaign stay visible as removed. */
 export function creatives(campaigns: Campaign[], days: Day[], keys: string[]): Creative[] {
   return campaigns.flatMap((campaign) => {
     const mine = days.filter((d) => d.campaignId === campaign.id), current = new Map(campaign.videoUrls.filter(Boolean).map((u) => [creativeId(u), u]));
-    const ids = new Set([...current.keys(), ...mine.flatMap((d) => Object.keys(d.videos))]);
+    const ids = new Set([...current.keys(), ...mine.flatMap((d) => [...Object.keys(d.videos), ...Object.keys(d.adScans)])]);
     const of = (id: string, ds = mine) => ds.reduce((n, d) => n + (d.videos[id] ?? 0), 0);
     const all = [...ids].reduce((n, id) => n + of(id), 0);
     return [...ids].map((id) => {
       const url = current.get(id) ?? "", plays = of(id);
-      return { key: `${campaign.id}/${id}`, id, url, name: url ? fileName(url) : "Removed video", campaign, plays, share: all ? (plays / all) * 100 : 0, trend: keys.map((k) => of(id, mine.filter((d) => d.date === k))) };
+      return { key: `${campaign.id}/${id}`, id, url, name: url ? fileName(url) : "Removed video", campaign, plays, scans: mine.reduce((n, d) => n + (d.adScans[id] ?? 0), 0), share: all ? (plays / all) * 100 : 0, trend: keys.map((k) => of(id, mine.filter((d) => d.date === k))) };
     });
   });
 }

@@ -17,7 +17,7 @@ export interface Health {
 /** One in-cab tablet. The document id is its username. */
 export interface Tablet extends Health { id: string; isAdmin: boolean; /** Whether the app on a tablet has been connected with a pairing code. */ paired: boolean; todayViews: number; lastViewDate: string }
 /** The part of a tablet that a client may see. The position is rounded to about 1 km. */
-export type ClientDevice = Pick<Tablet, "id" | "model" | "lastSeenAt" | "lat" | "lng">;
+export type ClientDevice = Pick<Tablet, "id" | "model" | "lastSeenAt" | "lat" | "lng" | "locationAt">;
 export interface Area { id: string; name: string; devices: string[] }
 /** One business that advertises. Its videos are the ads that run inside the campaign. */
 export interface Campaign {
@@ -28,16 +28,31 @@ export interface Campaign {
   isActive: boolean;
   createdAt: number; startDate: number; endDate: number;
   totalViews: number; targetViews: number;
-  /** Where the campaign's QR code sends people. Empty when there is none. */
+  /** Where an ad's QR code leads when the ad has no link of its own. Empty when there is none. */
   checkoutUrl: string;
+  /** Links of single ads: creativeId(video link), then where that ad's own QR code leads. */
+  adLinks: Record<string, string>;
 }
+/**
+ * A short, stable id for a video link: FNV-1a (32 bit) over its UTF-8 bytes.
+ * The server works it out the same way (videoId in public/api/index.php) and sends it to the tablets.
+ */
+export function creativeId(url: string): string {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(url)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return `v${h.toString(16).padStart(8, "0")}`;
+}
+export interface AdCode { id: string; url: string; /** Its place in the campaign, from 1. */ n: number; opens: string }
+/** Every ad of a campaign with the page its own QR code opens. */
+export const adCodes = (c: Pick<Campaign, "videoUrls" | "adLinks" | "checkoutUrl">): AdCode[] => c.videoUrls.filter(Boolean).map((url, i) => { const id = creativeId(url); return { id, url, n: i + 1, opens: c.adLinks[id] || c.checkoutUrl }; });
+export const hasCode = (c: Pick<Campaign, "videoUrls" | "adLinks" | "checkoutUrl">) => adCodes(c).some((a) => a.opens);
 /** A QR code made in the panel outside a campaign. Its picture holds a counted link that leads to the target. */
 export interface Code { id: string; name: string; kind: Kind; /** What was typed, for editing. */ fields: Record<string, string>; target: string; createdAt: number; scans: number }
 export type NewCode = Omit<Code, "id" | "createdAt" | "scans">;
 export interface ScanEvent { id: number; codeId: string; at: number; device: string; /** The ad and tablet that showed the code, when it was scanned from a screen. */ videoId?: string; tabletId?: string }
 /** Scans of each ad: campaign id, then video id. */
 export type AdScans = Record<string, Record<string, number>>;
-export interface AppData { tablets: Tablet[]; areas: Area[]; campaigns: Campaign[]; days: Day[]; codes: Code[]; /** The newest scans of all codes. */ recent: ScanEvent[]; /** Time of the last scan by code or campaign. */ lastScans: Record<string, number>; adScans: AdScans }
+export interface AppData { tablets: Tablet[]; areas: Area[]; campaigns: Campaign[]; days: Day[]; codes: Code[]; /** The newest scans of all codes. */ recent: ScanEvent[]; /** Time of the last scan by code or campaign, and of each ad as "campaign/ad". */ lastScans: Record<string, number>; adScans: AdScans; /** The client's Google Maps key. Empty when there is none. */ mapsKey: string }
 
 /** The tablet app's stored value for "no target". */
 export const NO_TARGET = 999_999_999;
@@ -69,7 +84,7 @@ export function ago(ms: number, now = Date.now()): string {
 }
 export const mapUrl = (lat: number, lng: number) => `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
 const coarse = (n: number | null) => (n === null ? null : Math.round(n * 100) / 100);
-export const clientDevice = (t: Tablet): ClientDevice => ({ id: t.id, model: t.model, lastSeenAt: t.lastSeenAt, lat: coarse(t.lat), lng: coarse(t.lng) });
+export const clientDevice = (t: Tablet): ClientDevice => ({ id: t.id, model: t.model, lastSeenAt: t.lastSeenAt, lat: coarse(t.lat), lng: coarse(t.lng), locationAt: t.locationAt });
 
 export function hasTarget(target: number): boolean {
   return Number.isFinite(target) && target > 0 && target < NO_TARGET;
@@ -127,7 +142,7 @@ export function lockReason(t: Tablet, all: Tablet[]): string | null {
 }
 
 export interface CampaignDraft {
-  name: string; videoUrls: string[]; areaIds: string[];
+  name: string; videoUrls: string[]; /** Each ad's own link, in the same order. Empty where the campaign's link is used. */ adLinks: string[]; areaIds: string[];
   durationValue: number; durationUnit: Unit; target: number | null; link: string;
 }
 /** People type "brand.com", so the missing https:// is added for them. */
@@ -152,12 +167,13 @@ export function videoUrlError(raw: string): string | null {
     return u.protocol === "https:" || u.protocol === "http:" ? null : "Link must start with https://";
   } catch { return "Enter a full link, starting with https://"; }
 }
+export const linkMap = (urls: string[], links: string[]) => Object.fromEntries(urls.map((u, i) => [creativeId(u.trim()), cleanLink(links[i] ?? "")]).filter(([, l]) => l));
 function draftFields(d: CampaignDraft) {
   const videoUrls = d.videoUrls.map((u) => u.trim());
   const areaIds = d.areaIds.includes("all") ? ["all"] : d.areaIds;
   return {
     name: d.name.trim(), videoUrls, videoUrl: videoUrls[0], areaIds, areaId: areaIds[0],
-    targetViews: d.target ?? NO_TARGET, checkoutUrl: cleanLink(d.link),
+    targetViews: d.target ?? NO_TARGET, checkoutUrl: cleanLink(d.link), adLinks: linkMap(videoUrls, d.adLinks),
   };
 }
 export function newCampaign(d: CampaignDraft, now = Date.now()): Campaign {
@@ -212,6 +228,7 @@ export function readCampaign(id: string, r: Raw): Campaign {
     id, name: str(r.name) || "Untitled campaign", videoUrls, videoUrl: videoUrls[0] ?? "", areaIds, areaId: areaIds[0],
     durationValue, durationUnit, isActive: r.isActive !== false, createdAt: num(r.createdAt) || startDate, startDate, endDate,
     totalViews: Math.max(0, num(r.totalViews)), targetViews: num(r.targetViews), checkoutUrl: str(r.checkoutUrl),
+    adLinks: Object.fromEntries(Object.entries(r.adLinks && typeof r.adLinks === "object" ? r.adLinks : {}).map(([k, v]) => [k, str(v)]).filter(([, v]) => v)),
   };
 }
 

@@ -1,11 +1,13 @@
-import { ArrowDown, ArrowUp, Play, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ImageUp, Play, Plus, Trash2 } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 import {
-  addDuration, campaignPatch, cleanLink, coversAll, extendEnd, fmtDateTime, hasTarget, linkError, newCampaign, plural, reach, UNITS, videoUrlError,
+  addDuration, campaignPatch, cleanLink, coversAll, creativeId, extendEnd, fmtDateTime, hasTarget, linkError, linkMap, newCampaign, plural, reach, UNITS, videoUrlError,
   type Area, type Campaign, type Unit,
 } from "../lib/domain";
-import { source } from "../lib/source";
-import { useData, useStore } from "../lib/store";
+import { linkFromQr, readQr } from "../lib/qrread";
+import { scanLink, source } from "../lib/source";
+import { messageOf, useData, useStore } from "../lib/store";
+import { host, QrImage } from "./qr";
 import { Dialog, Field, Pick, SearchBox, VideoThumb } from "./ui";
 
 const wholeNumber = (s: string) => (/^\d+$/.test(s.trim()) ? Number(s) : NaN);
@@ -55,18 +57,40 @@ function Places({ all, areas, onChange }: { all: boolean; areas: string[]; onCha
   </>;
 }
 
+/** Where one ad's own QR code leads: typed, or read from a picture of a QR code. */
+function AdQr({ n, value, onChange, fallback, code, bad }: { /** The ad's place in the list, when there are several. */ n?: number; value: string; onChange(v: string): void; /** The campaign's link. */ fallback: string; /** The counted address, once it is known. */ code?: string; bad: boolean }) {
+  const data = useData(), file = useRef<HTMLInputElement>(null), [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null), [busy, setBusy] = useState(false), [left, setLeft] = useState(false);
+  const err = (bad || left) && linkError(value), link = value.trim() && !linkError(value) ? cleanLink(value) : "", to = link || (!value.trim() && fallback && !linkError(fallback) ? cleanLink(fallback) : ""), of = n ? ` of ad ${n}` : "";
+  const read = async (f?: File) => {
+    if (!f) return; setBusy(true); setNote(null);
+    try {
+      const text = await readQr(f), r = text === null ? { error: "No QR code was found in this picture. Use a sharp, straight picture of the code." } : linkFromQr(text, data);
+      if ("link" in r) { onChange(r.link); setNote({ text: `Read from your picture: it opens ${host(r.link)}` }); } else setNote({ text: r.error, bad: true });
+    } catch (e) { setNote({ text: messageOf(e), bad: true }); } finally { setBusy(false); if (file.current) file.current.value = ""; }
+  };
+  return <div className="ad-qr">
+    <span className={to ? "qr-thumb" : "qr-thumb none"}>{to && <QrImage text={code ?? to} label={`QR code${of}`} />}</span>
+    <input type="url" inputMode="url" autoCapitalize="none" value={value} aria-label={`QR code link${of}`} aria-invalid={!!err} placeholder={fallback ? "QR code opens the campaign link" : "Link for this ad's QR code"} onChange={(e) => { onChange(e.target.value); setLeft(false); setNote(null); }} onBlur={() => { setLeft(true); onChange(cleanLink(value)); }} />
+    <button type="button" className="btn" disabled={busy} aria-label={`Upload QR code${of}`} onClick={() => file.current?.click()}><ImageUp />{busy ? "Reading" : "Upload QR"}</button>
+    <input ref={file} type="file" accept="image/*" hidden onChange={(e) => void read(e.target.files?.[0])} />
+    {(err || note) && <p className={err || note?.bad ? "err" : "hint"} role="status">{err || note?.text}</p>}
+  </div>;
+}
+
 /** Adds one more ad to a business's campaign. */
 export function AdForm({ campaign: c, onClose }: { campaign: Campaign; onClose(): void }) {
-  const { run } = useStore(), [url, setUrl] = useState(""), [tried, setTried] = useState(false), [saving, setSaving] = useState(false);
+  const { run } = useStore(), [url, setUrl] = useState(""), [qr, setQr] = useState(""), [tried, setTried] = useState(false), [saving, setSaving] = useState(false);
   const link = url.trim(), err = videoUrlError(url) ?? (c.videoUrls.includes(link) ? "This ad is already in the campaign" : null), show = (tried || !!link) && err;
   return <Dialog title={`Add an ad to ${c.name}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn btn-primary" form="ad-form" disabled={saving}>{saving ? "Saving" : "Add ad"}</button></>}>
     <form id="ad-form" className="stack" noValidate onSubmit={async (e) => {
-      e.preventDefault(); setTried(true); if (err || saving) return; setSaving(true);
+      e.preventDefault(); setTried(true); if (err || linkError(qr) || saving) return; setSaving(true);
       const videoUrls = [...c.videoUrls.filter(Boolean), link];
-      if (await run(() => source.patchCampaign(c.id, { videoUrls, videoUrl: videoUrls[0] }), "Ad added")) onClose(); else setSaving(false);
+      if (await run(() => source.patchCampaign(c.id, { videoUrls, videoUrl: videoUrls[0], adLinks: { ...c.adLinks, ...linkMap([link], [qr]) } }), "Ad added")) onClose(); else setSaving(false);
     }}>
       <Field label="Ad video link" error={show || null} hint="A direct link to an MP4 file. It plays in the same areas and until the same date as the rest of this campaign.">
         <input type="url" autoFocus autoCapitalize="none" value={url} placeholder="https://" aria-invalid={!!show} onChange={(e) => setUrl(e.target.value)} /></Field>
+      <div className="field"><span className="label">QR code for this ad (optional)</span><AdQr value={qr} onChange={setQr} fallback={c.checkoutUrl} code={err ? undefined : scanLink(c.id, creativeId(link))} bad={tried} />
+        <p className="hint">Type a link, or upload a picture of the brand's QR code. The tablet shows a code to the same page that also counts each scan.</p></div>
       {!err && <VideoThumb url={link} controls />}
     </form>
   </Dialog>;
@@ -76,7 +100,7 @@ export function CampaignForm({ campaign: c, focusLink, onClose }: { campaign?: C
   const data = useData(), { run } = useStore();
   const key = useRef(0);
   const [name, setName] = useState(c?.name ?? "");
-  const [videos, setVideos] = useState(() => (c?.videoUrls.length ? c.videoUrls : [""]).map((url) => ({ k: key.current++, url })));
+  const [videos, setVideos] = useState(() => (c?.videoUrls.length ? c.videoUrls : [""]).map((url) => ({ k: key.current++, url, qr: c?.adLinks[creativeId(url)] ?? "" })));
   const [all, setAll] = useState(c ? coversAll(c) : true);
   const [areas, setAreas] = useState<string[]>(c && !coversAll(c) ? c.areaIds : []);
   const [value, setValue] = useState(String(c?.durationValue ?? 1));
@@ -84,7 +108,7 @@ export function CampaignForm({ campaign: c, focusLink, onClose }: { campaign?: C
   const [target, setTarget] = useState(c && hasTarget(c.targetViews) ? String(c.targetViews) : "");
   const [link, setLink] = useState(c?.checkoutUrl ?? ""), [left, setLeft] = useState(false);
   const [tried, setTried] = useState(false), [saving, setSaving] = useState(false), [watching, setWatching] = useState<string | null>(null), [newArea, setNewArea] = useState(false);
-  const close = useGuard([name, videos.map((v) => v.url), all, areas, value, unit, target, link], onClose);
+  const close = useGuard([name, videos.map((v) => [v.url, v.qr]), all, areas, value, unit, target, link], onClose);
 
   const n = wholeNumber(value), t = target.trim() ? wholeNumber(target) : null;
   const okN = n >= 1 && n <= 1000, moved = !c || n !== c.durationValue || unit !== c.durationUnit;
@@ -98,7 +122,7 @@ export function CampaignForm({ campaign: c, focusLink, onClose }: { campaign?: C
     target: t !== null && !(t >= 1 && t < 999_999_999) ? "Enter a whole number, or leave it empty" : null,
     link: linkError(link),
   };
-  const invalid = Object.values(errs).some(Boolean) || urlErr.some(Boolean);
+  const invalid = Object.values(errs).some(Boolean) || urlErr.some(Boolean) || videos.some((v) => linkError(v.qr));
   const count = reach(all ? ["all"] : areas, data).length;
   const move = (i: number, by: number) => setVideos((v) => { const x = [...v]; [x[i], x[i + by]] = [x[i + by], x[i]]; return x; });
 
@@ -106,7 +130,7 @@ export function CampaignForm({ campaign: c, focusLink, onClose }: { campaign?: C
     e.preventDefault(); setTried(true);
     if (invalid || saving) { setTimeout(() => document.querySelector<HTMLElement>("dialog.sheet [aria-invalid=true], dialog.sheet .err")?.scrollIntoView({ block: "center" })); return; }
     setSaving(true);
-    const draft = { name, videoUrls: videos.map((v) => v.url), areaIds: all ? ["all"] : areas, durationValue: n, durationUnit: unit, target: t, link };
+    const draft = { name, videoUrls: videos.map((v) => v.url), adLinks: videos.map((v) => v.qr), areaIds: all ? ["all"] : areas, durationValue: n, durationUnit: unit, target: t, link };
     const ok = await run(() => (c ? source.patchCampaign(c.id, campaignPatch(c, draft)) : source.addCampaign(newCampaign(draft))), c ? "Changes saved" : "Campaign created");
     if (ok) onClose(); else setSaving(false);
   }
@@ -117,10 +141,10 @@ export function CampaignForm({ campaign: c, focusLink, onClose }: { campaign?: C
       <form id="campaign-form" className="stack" noValidate onSubmit={save}>
         <Field label="Business name" error={tried ? errs.name : null} hint="One campaign for each business. All its ads go inside."><input value={name} aria-invalid={tried && !!errs.name} onChange={(e) => setName(e.target.value)} autoFocus={!focusLink} /></Field>
         <fieldset><legend>Ads</legend>
-          <p className="hint">One video is one ad. Tablets play them in this order. Use direct links to MP4 files.</p>
+          <p className="hint">One video is one ad. Tablets play them in this order. Use direct links to MP4 files. Under each video is that ad's own QR code: type its link, or upload a picture of the code.</p>
           {videos.map((v, i) => {
             const err = (tried || v.url.trim()) && urlErr[i];
-            return <div key={v.k}><div className="vrow">
+            return <div key={v.k} className="ad-item"><div className="vrow">
               <VideoThumb url={videoUrlError(v.url) ? "" : v.url.trim()} />
               <input type="url" value={v.url} aria-label={`Ad ${i + 1} video link`} aria-invalid={!!err} placeholder="https://" onChange={(e) => setVideos((x) => x.map((y) => (y.k === v.k ? { ...y, url: e.target.value } : y)))} />
               <span className="btns">
@@ -128,9 +152,10 @@ export function CampaignForm({ campaign: c, focusLink, onClose }: { campaign?: C
                 <button type="button" className="icon-btn" aria-label={`Move ad ${i + 1} up`} disabled={!i} onClick={() => move(i, -1)}><ArrowUp /></button>
                 <button type="button" className="icon-btn" aria-label={`Move ad ${i + 1} down`} disabled={i === videos.length - 1} onClick={() => move(i, 1)}><ArrowDown /></button>
                 <button type="button" className="icon-btn" aria-label={`Remove ad ${i + 1}`} disabled={videos.length === 1} onClick={() => setVideos((x) => x.filter((y) => y.k !== v.k))}><Trash2 /></button>
-              </span></div>{err && <p className="err">{err}</p>}</div>;
+              </span></div>{err && <p className="err">{err}</p>}
+              <AdQr n={i + 1} value={v.qr} onChange={(qr) => setVideos((x) => x.map((y) => (y.k === v.k ? { ...y, qr } : y)))} fallback={link} code={c && !videoUrlError(v.url) ? scanLink(c.id, creativeId(v.url.trim())) : undefined} bad={tried} /></div>;
           })}
-          <div><button type="button" className="btn" onClick={() => setVideos((v) => [...v, { k: key.current++, url: "" }])}><Plus />Add another ad</button></div>
+          <div><button type="button" className="btn" onClick={() => setVideos((v) => [...v, { k: key.current++, url: "", qr: "" }])}><Plus />Add another ad</button></div>
         </fieldset>
         <fieldset><legend>Where it plays</legend>
           <Places all={all} areas={areas} onChange={(x, ids) => { setAll(x); setAreas(ids); }} />
@@ -139,7 +164,7 @@ export function CampaignForm({ campaign: c, focusLink, onClose }: { campaign?: C
         </fieldset>
         <Field label={c ? "Duration from the start date" : "Duration"} error={errs.value} hint={c && !moved ? "The end date stays the same unless you change this." : undefined}>
           <span className="pair"><input inputMode="numeric" value={value} aria-label="Duration" aria-invalid={!!errs.value} onChange={(e) => setValue(e.target.value)} /><Pick label="Duration unit" value={unit} onChange={(v) => setUnit(v as Unit)} options={unitOptions} /></span></Field>
-        <Field label="Campaign link (optional)" error={tried || left ? errs.link : null} hint={cleanLink(link) && !errs.link ? "Passengers who scan the QR code open this page, and each scan is counted." : "The page passengers open from the QR code, such as a menu, booking or shop page."}>
+        <Field label="Campaign link (optional)" error={tried || left ? errs.link : null} hint={"Ads without a QR code link of their own open this page, such as a menu, booking or shop page."}>
           <input type="url" inputMode="url" autoCapitalize="none" value={link} autoFocus={focusLink} aria-invalid={(tried || left) && !!errs.link} placeholder="https://" onChange={(e) => { setLink(e.target.value); setLeft(false); }} onBlur={() => { setLeft(true); setLink(cleanLink(link)); }} /></Field>
         <Field label="Target plays (optional)" error={errs.target} hint="Used to show progress in the report."><input inputMode="numeric" value={target} aria-invalid={!!errs.target} placeholder="No target" onChange={(e) => setTarget(e.target.value)} /></Field>
         <dl className="facts sum"><dt>Tablets reached</dt><dd>{count || "None yet"}</dd><dt>Starts</dt><dd>{c ? fmtDateTime(c.startDate) : "As soon as you create it"}</dd><dt>Ends</dt><dd>{okN ? (end ? fmtDateTime(end) : "No end date") : "Enter a duration"}</dd></dl>
