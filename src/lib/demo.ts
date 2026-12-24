@@ -26,7 +26,7 @@ export function demoData(now = Date.now()): AppData {
     const m = SEEN[i];
     if (m === undefined) return readHealth();
     const at = now - m * 60_000;
-    return readHealth({ lastSeenAt: at, model: MODELS[i % 4], androidVersion: ANDROID[i % 4], appVersion: i % 7 === 3 ? "1.9.4" : "2.0.1", network: i % 5 === 2 ? "3G" : "4G", battery: m > 30 ? 9 + (i % 5) * 4 : 58 + ((i * 17) % 42), charging: m < 30, lat: PLACES[i][0], lng: PLACES[i][1], locationAt: at });
+    return readHealth({ lastSeenAt: at, model: MODELS[i % 4], androidVersion: ANDROID[i % 4], appVersion: i % 7 === 3 ? "1.9.4" : "2.0.1", network: i % 5 === 2 ? "3G" : "4G", battery: m > 30 ? 9 + (i % 5) * 4 : 58 + ((i * 17) % 42), charging: m < 30, lat: PLACES[i][0], lng: PLACES[i][1], locationAt: at, accuracy: 8 + (i % 5) * 6, locationState: "ok" });
   };
   const tablets: Tablet[] = plays.map((p, i) => ({
     id: `${i < 13 ? "hyd" : "blr"}-cab-${String(nums[i]).padStart(3, "0")}`,

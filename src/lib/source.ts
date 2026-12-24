@@ -34,7 +34,9 @@ export interface Source {
   signIn(email: string, password: string): Promise<void>;
   signOut(): Promise<void>;
   /** Registers a tablet and gives the code to type into its app once. */
-  addTablet(id: string): Promise<PairCode>;
+  addTablet(id: string, areaIds: string[]): Promise<PairCode>;
+  /** Puts a tablet in exactly these areas. */
+  setTabletAreas(id: string, areaIds: string[]): Promise<void>;
   pairCode(id: string): Promise<PairCode>;
   openDemo?(): void;
   reset?(): void;
@@ -96,8 +98,9 @@ function demoSource(): Source {
     patchArea: (id, p) => edit((d) => { Object.assign(must(d.areas.find((a) => a.id === id)), p); }),
     addToArea: (id, ids) => edit((d) => { const a = must(d.areas.find((x) => x.id === id)); a.devices = [...new Set([...a.devices, ...ids])]; }),
     deleteArea: (id) => edit((d) => { d.areas = d.areas.filter((a) => a.id !== id); }),
-    addTablet: async (id) => {
-      await edit((d) => { if (d.tablets.some((t) => t.id === id)) throw new Error("A tablet with this name already exists."); d.tablets.push(readTablet(id, {})); });
+    setTabletAreas: (id, to) => edit((d) => { inAreas(d, id, to); }),
+    addTablet: async (id, to) => {
+      await edit((d) => { if (d.tablets.some((t) => t.id === id)) throw new Error("A tablet with this name already exists."); d.tablets.push(readTablet(id, {})); inAreas(d, id, to); });
       return { code: "DEMO2345", expiresAt: Date.now() + 86_400_000 };
     },
     pairCode: async () => ({ code: "DEMO2345", expiresAt: Date.now() + 86_400_000 }),
@@ -115,6 +118,8 @@ function demoSource(): Source {
 }
 
 const env = import.meta.env;
+
+const inAreas = (d: AppData, id: string, to: string[]) => d.areas.forEach((a) => { a.devices = [...a.devices.filter((x) => x !== id), ...(to.includes(a.id) ? [id] : [])]; });
 
 /** Talks to the API on the same website (public/api), which keeps everything in the Hostinger database. */
 function liveSource(): Source {
@@ -181,7 +186,8 @@ function liveSource(): Source {
     patchArea: (key, p) => save("PATCH", `areas/${at(key)}`, p),
     addToArea: (key, ids) => save("POST", `areas/${at(key)}/tablets`, { ids }),
     deleteArea: (key) => save("DELETE", `areas/${at(key)}`),
-    addTablet: (key) => save("POST", "tablets", { id: key }),
+    addTablet: (key, areaIds) => save("POST", "tablets", { id: key, areaIds }),
+    setTabletAreas: (key, areaIds) => save("POST", `tablets/${at(key)}/areas`, { areaIds }),
     pairCode: (key) => save("POST", `tablets/${at(key)}/code`),
     setAdmin: (key, isAdmin) => save("PATCH", `tablets/${at(key)}`, { isAdmin }),
     deleteTablet: (key) => save("DELETE", `tablets/${at(key)}`),

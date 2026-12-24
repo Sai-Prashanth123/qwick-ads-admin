@@ -54,6 +54,16 @@ await test("areas: create, rename, no duplicates, unknown tablets ignored", asyn
   await ok("PATCH", `areas/${area}`, { name: "Gachibowli" }); await ok("POST", "areas", { id: "a-2", name: "Kora", devices: [] }); await ok("POST", "areas/a-2/tablets", { ids: ["blr-cab-2", "blr-cab-2"] });
   assert.deepEqual((await ok("GET", "data")).areas, [{ id: area, name: "Gachibowli", devices: ["hyd-cab-1"] }, { id: "a-2", name: "Kora", devices: ["blr-cab-2"] }]);
 });
+await test("a new tablet gets its area, and its areas can be changed", async () => {
+  const of = async (t) => (await ok("GET", "data")).areas.filter((a) => a.devices.includes(t)).map((a) => a.id);
+  await refused(404, "POST", "tablets", { id: "new-1", areaIds: ["gone"] }); assert.ok(!(await ok("GET", "tablets")).some((t) => t.id === "new-1")); // all or nothing
+  await ok("POST", "tablets", { id: "new-1", areaIds: [area] }); assert.deepEqual(await of("new-1"), [area]);
+  await ok("POST", "tablets/new-1/areas", { areaIds: ["a-2", "a-2"] }); assert.deepEqual(await of("new-1"), ["a-2"]);
+  await refused(404, "POST", "tablets/new-1/areas", { areaIds: [area, "gone"] }); assert.deepEqual(await of("new-1"), ["a-2"]);
+  await refused(422, "POST", "tablets/new-1/areas", {}); await refused(404, "POST", "tablets/none/areas", { areaIds: [] }); await refused(401, "POST", "tablets/new-1/areas", { areaIds: [] }, { jar: false });
+  await ok("POST", "tablets/new-1/areas", { areaIds: [] }); assert.deepEqual(await of("new-1"), []); assert.deepEqual(await of("blr-cab-2"), ["a-2"]);
+  await ok("DELETE", "tablets/new-1");
+});
 await test("campaign link is saved, kept on other edits, changed and cleared", async () => {
   c1 = camp({ areaIds: [area], name: "दिवाली <b>offer</b>" }); await ok("POST", "campaigns", c1); const read = async () => (await ok("GET", "data")).campaigns.find((c) => c.id === c1.id);
   assert.equal((await read()).checkoutUrl, c1.checkoutUrl); assert.equal((await read()).name, c1.name);
@@ -69,6 +79,12 @@ await test("heartbeat: status, position and playlist", async () => {
   const t = (await ok("GET", "tablets")).find((x) => x.id === "hyd-cab-1"); assert.equal(t.battery, 81); assert.equal(t.charging, true); assert.equal(t.lat, 17.44831); assert.ok(Date.now() - t.lastSeenAt < 5000);
   assert.equal((await sync({ version: list.version })).playlist, null);
   await sync({ status: { battery: 900, lat: 500, lng: 1, model: 5 } }); const u = (await ok("GET", "tablets")).find((x) => x.id === "hyd-cab-1"); assert.equal(u.battery, 81); assert.equal(u.lat, 17.44831);
+});
+await test("a tablet says why it has no exact position", async () => {
+  const see = async () => (await ok("GET", "tablets")).find((x) => x.id === "hyd-cab-1");
+  await sync({ status: { locationState: "off" } }); let u = await see(); assert.equal(u.locationState, "off"); assert.equal(u.lat, 17.44831); // the last position stays
+  await sync({ status: { locationState: "<b>" } }); assert.equal((await see()).locationState, "");
+  await sync({ status: { locationState: "ok", lat: 17.44831, lng: 78.37414, locationAt: Date.now(), accuracy: 12.3 } }); u = await see(); assert.equal(u.locationState, "ok"); assert.equal(u.accuracy, 13);
 });
 await test("video ids match the panel's", () => { let h = 0x811c9dc5; for (const b of new TextEncoder().encode("https://x.in/a.mp4")) h = Math.imul(h ^ b, 0x01000193) >>> 0; assert.equal(list.playlist[0].videos[0].id, `v${h.toString(16).padStart(8, "0")}`); });
 const mine = async () => { const d = await ok("GET", "data"); return { c: d.campaigns.find((c) => c.id === c1.id), days: d.days.filter((x) => x.campaignId === c1.id), t: d.tablets.find((t) => t.id === "hyd-cab-1") }; };

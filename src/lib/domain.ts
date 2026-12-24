@@ -13,7 +13,12 @@ export interface Health {
   model: string; androidVersion: string; appVersion: string; network: string;
   battery: number | null; charging: boolean;
   lat: number | null; lng: number | null; locationAt: number;
+  /** Within how many metres the position is right, when the app says so. */
+  accuracy: number | null;
+  /** What stands in the way of an exact position. Empty for apps before 2.1.1, which do not say. */
+  locationState: LocationState;
 }
+export type LocationState = "" | "ok" | "denied" | "off" | "rough" | "searching";
 /** One in-cab tablet. The document id is its username. */
 export interface Tablet extends Health { id: string; isAdmin: boolean; /** Whether the app on a tablet has been connected with a pairing code. */ paired: boolean; todayViews: number; lastViewDate: string }
 /** The part of a tablet that a client may see. The position is rounded to about 1 km. */
@@ -130,6 +135,20 @@ export function areaNames(c: Pick<Campaign, "areaIds">, areas: Area[]): string[]
   return c.areaIds.map((id) => areas.find((a) => a.id === id)?.name ?? "Deleted area");
 }
 export const areasOf = (tabletId: string, areas: Area[]) => areas.filter((a) => a.devices.includes(tabletId));
+/** What to fix on the tablet to get its exact position, or null when nothing is wrong. */
+export function placeProblem(t: Pick<Tablet, "lastSeenAt" | "lat" | "locationState">): { short: string; fix: string } | null {
+  if (!t.lastSeenAt) return { short: "App not connected yet", fix: "Connect the app with a pairing code first." };
+  switch (t.locationState) {
+    case "denied": return { short: "Location not allowed", fix: "On the tablet, open the Qwick Ads settings with the PIN. Under Permissions, press Allow next to Location." };
+    case "off": return { short: "Location switched off", fix: "On the tablet, open the Qwick Ads settings with the PIN. Under Permissions, press Turn on next to Location." };
+    case "rough": return { short: "Only an approximate location allowed", fix: "It can be wrong by a few kilometres. On the tablet, open the Qwick Ads settings with the PIN, press Allow next to Location and choose Precise." };
+    case "searching": return t.lat === null ? { short: "Searching for its position", fix: "Indoors this can take a while. It works best near a window or in the cab." } : null;
+    case "ok": return null;
+    default: return t.lat === null ? { short: "No position received", fix: "Switch on Location in the tablet's own settings and allow it for Qwick Ads. App 2.1.1 and newer tells you here what is missing." } : null;
+  }
+}
+/** "within 20 m", or nothing when the app did not say. */
+export const within = (m: number | null) => (m === null ? "" : m < 1000 ? `within ${Math.max(5, Math.round(m / 5) * 5)} m` : `within ${(m / 1000).toFixed(1)} km`);
 export const campaignsUsing = (areaId: string, cs: Campaign[]) => cs.filter((c) => c.areaIds.includes(areaId));
 
 export const isProtected = (id: string) => id.toLowerCase() === "user1";
@@ -201,6 +220,7 @@ const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const list = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map(str).filter(Boolean))] : []);
 
 const time = (v: unknown) => Math.max(0, num(v));
+const STATES: LocationState[] = ["ok", "denied", "off", "rough", "searching"];
 export function readHealth(r: Raw = {}): Health {
   const lat = num(r.lat, NaN), lng = num(r.lng, NaN), placed = Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0);
   const battery = num(r.battery, NaN);
@@ -208,6 +228,7 @@ export function readHealth(r: Raw = {}): Health {
     lastSeenAt: time(r.lastSeenAt), model: str(r.model), androidVersion: str(r.androidVersion), appVersion: str(r.appVersion), network: str(r.network),
     battery: battery >= 0 && battery <= 100 ? Math.round(battery) : null, charging: r.charging === true,
     lat: placed ? lat : null, lng: placed ? lng : null, locationAt: placed ? time(r.locationAt) : 0,
+    accuracy: placed && num(r.accuracy) > 0 ? Math.round(num(r.accuracy)) : null, locationState: STATES.includes(r.locationState as LocationState) ? (r.locationState as LocationState) : "",
   };
 }
 export const readTablet = (id: string, r: Raw, health?: Raw): Tablet => ({

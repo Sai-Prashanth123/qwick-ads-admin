@@ -127,7 +127,8 @@ function tabletOut(array $t): array {
     return ['id' => $t['id'], 'isAdmin' => (bool) $t['is_admin'], 'todayViews' => (int) $t['today_views'], 'lastViewDate' => $t['last_view_date'], 'paired' => $t['key_hash'] !== null,
         'lastSeenAt' => (int) $t['last_seen_at'], 'model' => $t['model'], 'androidVersion' => $t['android_version'], 'appVersion' => $t['app_version'], 'network' => $t['network'],
         'battery' => $t['battery'] === null ? null : (int) $t['battery'], 'charging' => (bool) $t['charging'],
-        'lat' => $t['lat'] === null ? null : (float) $t['lat'], 'lng' => $t['lng'] === null ? null : (float) $t['lng'], 'locationAt' => (int) $t['location_at']];
+        'lat' => $t['lat'] === null ? null : (float) $t['lat'], 'lng' => $t['lng'] === null ? null : (float) $t['lng'], 'locationAt' => (int) $t['location_at'],
+        'accuracy' => $t['accuracy'] === null ? null : (int) $t['accuracy'], 'locationState' => $t['location_state']];
 }
 function tablets(): array { return array_map(tabletOut(...), q('SELECT * FROM tablets ORDER BY id')->fetchAll()); }
 function areas(): array {
@@ -212,6 +213,13 @@ function setAreaTablets(string $area, mixed $ids, bool $replace): void {
     if ($replace) q('DELETE FROM area_tablets WHERE area_id = ?', [$area]);
     foreach (array_unique(array_map(fn($i) => text($i, 64), $ids)) as $id) q('INSERT IGNORE INTO area_tablets (area_id, tablet_id) SELECT ?, id FROM tablets WHERE id = ?', [$area, $id]);
 }
+/** Puts a tablet in exactly these areas. */
+function setTabletAreas(string $tablet, mixed $ids): void {
+    if (!is_array($ids) || count($ids) > 500) fail(422, 'Choose the areas from the list.');
+    $ids = array_values(array_unique(array_map(fn($i) => text($i, 64), $ids)));
+    q('DELETE FROM area_tablets WHERE tablet_id = ?', [$tablet]);
+    foreach ($ids as $a) { mustExist('areas', $a); q('INSERT INTO area_tablets (area_id, tablet_id) VALUES (?, ?)', [$a, $tablet]); }
+}
 function areaName(mixed $v, string $self = ''): string {
     $n = text($v, 61);
     if ($n === '' || mb_strlen($n) > 60) fail(422, 'Enter an area name of up to 60 characters.');
@@ -267,8 +275,11 @@ function statusCols(mixed $s): array {
     $lat = $s['lat'] ?? null; $lng = $s['lng'] ?? null;
     if ((is_float($lat) || is_int($lat)) && (is_float($lng) || is_int($lng)) && abs($lat) <= 90 && abs($lng) <= 180 && ($lat != 0 || $lng != 0)) {
         $at = whole($s['locationAt'] ?? null, 1, now() + 300000) ?? now();
-        $o += ['lat' => $lat, 'lng' => $lng, 'location_at' => min($at, now())];
+        $m = $s['accuracy'] ?? null;
+        $o += ['lat' => $lat, 'lng' => $lng, 'location_at' => min($at, now()), 'accuracy' => (is_int($m) || is_float($m)) && $m > 0 ? (int) min(1000000, ceil($m)) : null];
     }
+    // Why there is no exact position. Apps before 2.1.1 do not say.
+    if (is_string($s['locationState'] ?? null)) $o['location_state'] = in_array($s['locationState'], ['denied', 'off', 'rough', 'searching', 'ok'], true) ? $s['locationState'] : '';
     return $o;
 }
 function update(string $table, array $cols, string $id): void {
@@ -449,8 +460,9 @@ function route(string $m, string $path): mixed {
         case 'POST tablets':
             admin(); $new = text(body()['id'] ?? '', 65);
             if (!validId($new)) fail(422, 'Use letters, numbers, dots, dashes or underscores, without spaces.');
-            return atomic(function () use ($new) { if (one('SELECT id FROM tablets WHERE id = ?', [$new])) fail(409, 'A tablet with this name already exists.'); q('INSERT INTO tablets (id, created_at) VALUES (?, ?)', [$new, now()]); return pairCode($new); });
+            return atomic(function () use ($new) { if (one('SELECT id FROM tablets WHERE id = ?', [$new])) fail(409, 'A tablet with this name already exists.'); q('INSERT INTO tablets (id, created_at) VALUES (?, ?)', [$new, now()]); setTabletAreas($new, body()['areaIds'] ?? []); return pairCode($new); });
         case 'POST tablets/*/code': admin(); return atomic(function () use ($id) { mustExist('tablets', $id); return pairCode($id); });
+        case 'POST tablets/*/areas': admin(); atomic(function () use ($id) { mustExist('tablets', $id); setTabletAreas($id, body()['areaIds'] ?? null); }); return null;
         case 'PATCH tablets/*':
             admin(); atomic(function () use ($id) { $t = mustExist('tablets', $id); $on = (body()['isAdmin'] ?? null) === true; if (!$on) unlock($t); q('UPDATE tablets SET is_admin = ? WHERE id = ?', [$on ? 1 : 0, $id]); }); return null;
         case 'DELETE tablets/*': admin(); atomic(function () use ($id) { unlock(mustExist('tablets', $id)); q('DELETE FROM tablets WHERE id = ?', [$id]); }); return null;

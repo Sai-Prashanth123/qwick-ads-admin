@@ -3,7 +3,7 @@ import { renderToString } from "react-dom/server";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeAll, expect, it, vi } from "vitest";
 import { demoData } from "../lib/demo";
-import type { AppData } from "../lib/domain";
+import { readTablet, type AppData } from "../lib/domain";
 
 /** Renders each page to HTML with full and empty data, so a crash on load fails the build. */
 let page: (el: ReactNode, url: string, data: AppData, path?: string) => string;
@@ -53,6 +53,13 @@ it("a report shows every ad's own scans, and their total", () => {
   expect(Object.keys(ads)).toHaveLength(2);
   for (const n of [...Object.values(ads), total]) expect(h).toContain(`>${n}`);
   expect(h).toContain("example.com/filter-coffee"); expect(h).toContain("All ads together");
+});
+it("a tablet without an area or a position is not hidden", () => {
+  const data = demoData(); data.tablets.push(readTablet("venky", { paired: true }, { lastSeenAt: Date.now(), locationState: "off" }));
+  const list = page(<P.Areas />, "/areas", data); expect(list).toContain("Not in an area"); expect(list).toContain(">venky<"); expect(list).toContain("Choose an area");
+  const map = page(<P.Areas />, "/areas?view=map", data); expect(map).toContain("Not on the map"); expect(map).toContain("Location switched off");
+  expect(page(<P.Tablets />, "/tablets?view=map", data)).toContain("Location switched off");
+  data.areas = []; data.tablets = data.tablets.slice(-1); expect(page(<P.Areas />, "/areas", data)).toContain(">venky<"); // the very first tablet, before any area exists
 });
 it("the QR code maker opens without signing in", async () => { const { QrMaker } = await import("./QrMaker"); expect(page(<QrMaker />, "/qr", empty)).toContain("UPI payment"); });
 it("a missing area shows as deleted", () => expect(page(<P.CampaignReport />, "/campaigns/demo-flats", demoData(), "/campaigns/:id")).toContain("Deleted area"));

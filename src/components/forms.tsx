@@ -22,7 +22,7 @@ function useGuard(snapshot: unknown, onClose: () => void) {
   };
 }
 
-function CheckList({ items, chosen, onChange, search, empty }: {
+export function CheckList({ items, chosen, onChange, search, empty }: {
   items: { id: string; label: string; note?: string }[]; chosen: string[]; onChange(ids: string[]): void; search: string; empty: string;
 }) {
   const [q, setQ] = useState("");

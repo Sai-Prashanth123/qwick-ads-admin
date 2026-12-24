@@ -100,3 +100,14 @@ it("validates links", () => {
   for (const bad of ["", "x.mp4", "javascript:alert(1)"]) expect(d.videoUrlError(bad)).not.toBeNull();
 });
 it("escapes CSV and formulas", () => expect(d.toCsv([["a,b", '=1+1', -3]])).toBe(`"a,b",'=1+1,-3`));
+it("says what stands in the way of an exact position", () => {
+  const t = (h: object) => d.readTablet("x", {}, { lastSeenAt: 1, ...h }), here = { lat: 19.15, lng: 72.99, locationAt: 1 };
+  expect(d.placeProblem(t({}))?.short).toBe("No position received"); // app 2.1.0 does not say why
+  expect(d.placeProblem(t({ locationState: "denied" }))?.short).toBe("Location not allowed");
+  expect(d.placeProblem(t({ ...here, locationState: "off" }))?.short).toBe("Location switched off");
+  expect(d.placeProblem(t({ ...here, locationState: "rough" }))?.short).toMatch(/approximate/);
+  expect(d.placeProblem(t({ ...here, locationState: "ok" }))).toBeNull(); expect(d.placeProblem(t(here))).toBeNull();
+  expect(d.placeProblem(d.readTablet("x", {}))?.short).toBe("App not connected yet");
+  expect(t({ ...here, accuracy: 12.4 }).accuracy).toBe(12); expect(t({ accuracy: 12 }).accuracy).toBeNull(); expect(t({ locationState: "junk" }).locationState).toBe("");
+  expect([null, 3, 18, 2400].map(d.within)).toEqual(["", "within 5 m", "within 20 m", "within 2.4 km"]);
+});
