@@ -128,7 +128,7 @@ function tabletOut(array $t): array {
         'lastSeenAt' => (int) $t['last_seen_at'], 'model' => $t['model'], 'androidVersion' => $t['android_version'], 'appVersion' => $t['app_version'], 'network' => $t['network'],
         'battery' => $t['battery'] === null ? null : (int) $t['battery'], 'charging' => (bool) $t['charging'],
         'lat' => $t['lat'] === null ? null : (float) $t['lat'], 'lng' => $t['lng'] === null ? null : (float) $t['lng'], 'locationAt' => (int) $t['location_at'],
-        'accuracy' => $t['accuracy'] === null ? null : (int) $t['accuracy'], 'locationState' => $t['location_state']];
+        'accuracy' => $t['accuracy'] === null ? null : (int) $t['accuracy'], 'locationState' => $t['location_state'], 'pin' => $t['pin']];
 }
 function tablets(): array { return array_map(tabletOut(...), q('SELECT * FROM tablets ORDER BY id')->fetchAll()); }
 function areas(): array {
@@ -278,6 +278,8 @@ function statusCols(mixed $s): array {
         $m = $s['accuracy'] ?? null;
         $o += ['lat' => $lat, 'lng' => $lng, 'location_at' => min($at, now()), 'accuracy' => (is_int($m) || is_float($m)) && $m > 0 ? (int) min(1000000, ceil($m)) : null];
     }
+    // The PIN staff type on the tablet, so an admin can look up a forgotten one. Only the signed-in panel gets it.
+    if (is_string($s['pin'] ?? null) && preg_match('/^\d{4}$/D', $s['pin'])) $o['pin'] = $s['pin'];
     // Why there is no exact position. Apps before 2.1.1 do not say.
     if (is_string($s['locationState'] ?? null)) $o['location_state'] = in_array($s['locationState'], ['denied', 'off', 'rough', 'searching', 'ok'], true) ? $s['locationState'] : '';
     return $o;
@@ -483,7 +485,7 @@ function route(string $m, string $path): mixed {
                 if (!$row || !hash_equals($row['pair_hash'], hash('sha256', $code))) { missed($who, $one); fail(403, 'The tablet name or pairing code is not correct, or the code has expired.'); }
                 $key = bin2hex(random_bytes(32));
                 q('UPDATE tablets SET key_hash = ?, pair_hash = NULL, pair_expires = 0 WHERE id = ?', [hash('sha256', $key), $row['id']]);
-                update('tablets', statusCols(body()['status'] ?? null), $row['id']);
+                update('tablets', statusCols(body()['status'] ?? null) + ['pin' => ''], $row['id']); // a new connection has its own PIN
                 return ['tabletId' => $row['id'], 'key' => $key];
             }
             if ($id === 'sync') {

@@ -249,3 +249,4 @@ tr.ad-row td{border-top:0;padding-top:4px;color:var(--ink-2)}tr.ad-row td.main{p
 .map+.legend,.ad-codes{margin-top:12px}.map+.legend{padding-bottom:14px}
 .no-place{border-top:1px solid var(--line);padding:16px 20px 18px}.no-place .rows{max-width:460px;margin-top:6px}.head-row{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
 .fix{margin:12px 0 0;padding:10px 14px;border:1px solid var(--line);border-radius:8px;font-size:14px}
+.pin-code{letter-spacing:.12em;margin-right:12px;font-variant-numeric:tabular-nums}

@@ -20,7 +20,7 @@ export interface Health {
 }
 export type LocationState = "" | "ok" | "denied" | "off" | "rough" | "searching";
 /** One in-cab tablet. The document id is its username. */
-export interface Tablet extends Health { id: string; isAdmin: boolean; /** Whether the app on a tablet has been connected with a pairing code. */ paired: boolean; todayViews: number; lastViewDate: string }
+export interface Tablet extends Health { id: string; isAdmin: boolean; /** Whether the app on a tablet has been connected with a pairing code. */ paired: boolean; /** What staff type to leave the ads. Empty until the app has sent it. */ pin: string; todayViews: number; lastViewDate: string }
 /** The part of a tablet that a client may see. The position is rounded to about 1 km. */
 export type ClientDevice = Pick<Tablet, "id" | "model" | "lastSeenAt" | "lat" | "lng" | "locationAt">;
 export interface Area { id: string; name: string; devices: string[] }
@@ -232,7 +232,7 @@ export function readHealth(r: Raw = {}): Health {
   };
 }
 export const readTablet = (id: string, r: Raw, health?: Raw): Tablet => ({
-  id, isAdmin: r.isAdmin === true, paired: r.paired === true, todayViews: Math.max(0, num(r.todayViews)), lastViewDate: str(r.lastViewDate), ...readHealth(health),
+  id, isAdmin: r.isAdmin === true, paired: r.paired === true, pin: /^\d{4}$/.test(str(r.pin)) ? str(r.pin) : "", todayViews: Math.max(0, num(r.todayViews)), lastViewDate: str(r.lastViewDate), ...readHealth(health),
 });
 export const readArea = (id: string, r: Raw): Area => ({ id, name: str(r.name) || "Unnamed area", devices: list(r.devices) });
 export function readCampaign(id: string, r: Raw): Campaign {

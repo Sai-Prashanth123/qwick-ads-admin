@@ -30,9 +30,9 @@ export function demoData(now = Date.now()): AppData {
   };
   const tablets: Tablet[] = plays.map((p, i) => ({
     id: `${i < 13 ? "hyd" : "blr"}-cab-${String(nums[i]).padStart(3, "0")}`,
-    isAdmin: i === 0, paired: i !== 17, todayViews: p || 60 + i * 3, lastViewDate: p ? key(0) : i === 17 ? "" : key(1 + (i % 4)), ...health(i),
+    isAdmin: i === 0, paired: i !== 17, pin: i === 17 ? "" : "2580", todayViews: p || 60 + i * 3, lastViewDate: p ? key(0) : i === 17 ? "" : key(1 + (i % 4)), ...health(i),
   }));
-  tablets.push({ id: "user1", isAdmin: true, paired: true, todayViews: 12, lastViewDate: key(0), ...health(23) });
+  tablets.push({ id: "user1", isAdmin: true, paired: true, pin: "2580", todayViews: 12, lastViewDate: key(0), ...health(23) });
   const ids = tablets.map((t) => t.id);
   const areas = [
     { id: "area-hitec", name: "HITEC City", devices: ids.slice(0, 6) },

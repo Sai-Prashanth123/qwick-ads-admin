@@ -86,6 +86,13 @@ await test("a tablet says why it has no exact position", async () => {
   await sync({ status: { locationState: "<b>" } }); assert.equal((await see()).locationState, "");
   await sync({ status: { locationState: "ok", lat: 17.44831, lng: 78.37414, locationAt: Date.now(), accuracy: 12.3 } }); u = await see(); assert.equal(u.locationState, "ok"); assert.equal(u.accuracy, 13);
 });
+await test("a forgotten PIN can be looked up in the panel, and nowhere else", async () => {
+  const see = async () => (await ok("GET", "tablets")).find((x) => x.id === "hyd-cab-1").pin;
+  await sync({ status: { pin: "4821" } }); assert.equal(await see(), "4821");
+  for (const bad of ["12345", "12a4", 4821, "", "1234\n"]) await sync({ status: { pin: bad } }); await sync({}); assert.equal(await see(), "4821");
+  await refused(401, "GET", "tablets", undefined, { jar: false, headers: { "X-Tablet-Key": key } });
+  for (const r of [await ok("GET", `report/${c1.id}`, undefined, { jar: false }), await sync({})]) assert.ok(!JSON.stringify(r).includes('"pin"'));
+});
 await test("video ids match the panel's", () => { let h = 0x811c9dc5; for (const b of new TextEncoder().encode("https://x.in/a.mp4")) h = Math.imul(h ^ b, 0x01000193) >>> 0; assert.equal(list.playlist[0].videos[0].id, `v${h.toString(16).padStart(8, "0")}`); });
 const mine = async () => { const d = await ok("GET", "data"); return { c: d.campaigns.find((c) => c.id === c1.id), days: d.days.filter((x) => x.campaignId === c1.id), t: d.tablets.find((t) => t.id === "hyd-cab-1") }; };
 await test("plays: counted by video and hour, and never twice", async () => {
