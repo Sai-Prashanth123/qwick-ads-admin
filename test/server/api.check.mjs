@@ -77,7 +77,7 @@ await test("heartbeat: status, position and playlist", async () => {
   list = await sync({ status: { model: "Lenovo Tab M8", androidVersion: "11", appVersion: "2.0.1", network: "4G", battery: 81.4, charging: true, lat: 17.44831, lng: 78.37414, locationAt: Date.now() } });
   assert.equal(list.playlist.length, 1); assert.deepEqual(list.playlist[0].videos[0], { id: list.playlist[0].videos[0].id, url: "https://x.in/a.mp4", scanUrl: list.playlist[0].scanUrl }); assert.match(list.playlist[0].scanUrl, /\/q\//);
   const t = (await ok("GET", "tablets")).find((x) => x.id === "hyd-cab-1"); assert.equal(t.battery, 81); assert.equal(t.charging, true); assert.equal(t.lat, 17.44831); assert.ok(Date.now() - t.lastSeenAt < 5000);
-  assert.equal((await sync({ version: list.version })).playlist, null);
+  assert.equal((await sync({ version: list.version })).playlist, null); assert.equal(list.playsSeconds, 20);
   await sync({ status: { battery: 900, lat: 500, lng: 1, model: 5 } }); const u = (await ok("GET", "tablets")).find((x) => x.id === "hyd-cab-1"); assert.equal(u.battery, 81); assert.equal(u.lat, 17.44831);
 });
 await test("a tablet says why it has no exact position", async () => {
