@@ -1,6 +1,7 @@
 import { Pencil, Play, Plus, QrCode, Printer, Share2, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { CampaignArrivals } from "../components/Arrivals";
 import { useCampaignActions } from "../components/campaign-actions";
 import { Columns, dayPoints } from "../components/charts";
 import { Player } from "../components/Player";
@@ -60,6 +61,7 @@ function Body({ c, areas, devices, days, adScans, mapsKey, rough, onAdd, onRemov
       <section className="panel"><div className="sec-head"><h2>Where it plays</h2></div>{coversAll(c) ? <p>All tablets ({fmt(devices.length)} registered)</p>
         : <ul className="rows">{names.map((n, i) => { const a = areas.find((x) => x.id === c.areaIds[i]); return <li key={i}><span className={a ? "name" : "muted"}>{n}</span><span className="muted">{a ? plural(a.devices.length, "tablet") : ""}</span></li>; })}</ul>}</section>
     </div>
+    {!rough && <CampaignArrivals c={c} />}
     <Devices devices={devices} areas={areas} now={slow} mapsKey={mapsKey} rough={rough} />
     {watch && <Dialog wide title="Ad preview" onClose={() => setWatch(null)}><VideoThumb url={watch} controls /></Dialog>}
   </>;

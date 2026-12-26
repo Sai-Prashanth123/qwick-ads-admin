@@ -16,7 +16,7 @@ const camp = (o = {}) => ({ id: randomUUID(), name: "Test", videoUrls: ["https:/
 const signIn = async (email, password) => { const r = await call("POST", "login", { email, password }, { jar: false }); if (r.status === 200) cookie = r.headers.get("set-cookie").split(";")[0]; return r; };
 
 await test("everything private is closed before signing in", async () => {
-  for (const [m, p] of [["GET", "data"], ["GET", "tablets"], ["GET", "admins"], ["POST", "campaigns"], ["PATCH", "campaigns/x"], ["DELETE", "campaigns/x"], ["POST", "codes"], ["PATCH", "codes/x"], ["DELETE", "codes/x"], ["POST", "areas"], ["DELETE", "areas/x"], ["POST", "tablets"], ["POST", "tablets/x/code"], ["DELETE", "tablets/x"], ["POST", "password"], ["POST", "admins"], ["DELETE", "admins/1"]]) await refused(401, m, p, m === "GET" ? undefined : {});
+  for (const [m, p] of [["GET", "data"], ["GET", "tablets"], ["GET", "arrivals/tablet?id=x"], ["GET", "admins"], ["POST", "campaigns"], ["PATCH", "campaigns/x"], ["DELETE", "campaigns/x"], ["POST", "codes"], ["PATCH", "codes/x"], ["DELETE", "codes/x"], ["POST", "areas"], ["DELETE", "areas/x"], ["POST", "tablets"], ["POST", "tablets/x/code"], ["DELETE", "tablets/x"], ["POST", "password"], ["POST", "admins"], ["DELETE", "admins/1"]]) await refused(401, m, p, m === "GET" ? undefined : {});
 });
 await test("setup needs the code, a strong password, and works once", async () => {
   assert.equal((await ok("GET", "session")).needsSetup, true);
@@ -36,6 +36,7 @@ await test("bad input gives a clear answer, never a crash", async () => {
   for (const o of [{ name: "" }, { name: "x".repeat(81) }, { videoUrls: [] }, { videoUrls: ["javascript:alert(1)"] }, { videoUrls: "x" }, { areaIds: ["gone"] }, { areaIds: [] }, { checkoutUrl: "javascript:alert(1)" }, { checkoutUrl: "https://a b.in" }, { durationValue: 0 }, { durationValue: "5" }, { durationUnit: "years" }, { targetViews: -1 }, { endDate: 5 }, { id: "../x" }, { id: "" }]) await refused(422, "POST", "campaigns", camp(o));
   await refused(404, "GET", "nothing"); await refused(404, "GET", "data/x/y/z"); await refused(404, "PATCH", "campaigns/none", { name: "x" });
 });
+const id32 = (u) => { let h = 0x811c9dc5; for (const b of new TextEncoder().encode(u)) h = Math.imul(h ^ b, 0x01000193) >>> 0; return `v${h.toString(16).padStart(8, "0")}`; };
 let key = "", c1, area = "a-1";
 await test("tablet: add, pair once, wrong codes refused", async () => {
   await refused(422, "POST", "tablets", { id: "has space" });
@@ -100,6 +101,35 @@ await test("plays: counted by video and hour, and never twice", async () => {
   assert.equal((await sync(batch)).counted, 7); assert.equal((await sync(batch)).counted, 0);
   const { c, days, t } = await mine(); assert.equal(c.totalViews, 7); assert.equal(days.length, 2); assert.deepEqual(days[1].videos, { [a]: 3, [b]: 1 }); assert.equal(days[1].plays, 5); assert.equal(days[1].hours.reduce((x, y) => x + y), 5); assert.equal(t.todayViews, 5);
   await refused(422, "POST", "tablet/sync", { plays: [{ campaignId: c1.id }] }, { jar: false, headers: { "X-Tablet-Key": key } });
+});
+await test("when each ad reached a tablet: every step has its own time, and they are always in order", async () => {
+  const p = await ok("POST", "tablets", { id: "time-1", areaIds: ["a-2"] }), at = async (by, id) => (await ok("GET", `arrivals/${by}?id=${id}`)).rows, one = async (v) => (await at("tablet", "time-1")).find((r) => r.videoId === v), T = randomUUID();
+  const c = camp({ id: T, areaIds: ["a-2"], name: "Times" }); await ok("POST", "campaigns", c); assert.equal((await at("campaign", T)).length, 0); // nobody is connected yet
+  const k = (await ok("POST", "tablet/pair", { id: "time-1", code: p.code }, { jar: false })).key, tell = (ads, more = {}) => sync({ ads, status: { network: "4G" }, ...more }, k);
+  let rows = await at("tablet", "time-1"); assert.equal(rows.length, 2); const [a, b] = c.videoUrls.map((u) => rows.find((r) => r.videoId === id32(u)).videoId); assert.ok(rows.every((r) => r.sentAt > 0 && !r.seenAt && !r.gotAt && r.known));
+  await sync({}, k); let r = await one(a); assert.ok(r.seenAt >= r.sentAt); const seen = r.seenAt; await sync({}, k); assert.equal((await one(a)).seenAt, seen);
+  await new Promise((f) => setTimeout(f, 60)); const got = seen + 20, shown = seen + 40;
+  const ad = { campaignId: T, videoId: a, startedAt: seen + 5, gotAt: got, shownAt: 0, bytes: 5000000, tries: 1, problem: "", failing: false, busy: true, before: false };
+  await tell([ad]); r = await one(a); assert.deepEqual([r.startedAt, r.gotAt, r.shownAt, r.bytes, r.network, r.busy], [seen + 5, got, 0, 5000000, "4G", true]);
+  await tell([{ ...ad, shownAt: shown }], { status: { network: "Wi-Fi" } }); r = await one(a); assert.equal(r.shownAt, shown); assert.equal(r.network, "4G"); // the one it was downloaded with
+  await tell([{ ...ad, videoId: b, startedAt: 1, gotAt: 0, problem: "HTTP", failing: true }]); r = await one(b); assert.ok(r.failing && r.problem === "HTTP" && r.startedAt >= r.seenAt);
+  await tell([{ ...ad, videoId: b, startedAt: 9e12, gotAt: 5, shownAt: 9e12, problem: "<b>", failing: true }]); r = await one(b); assert.ok(r.sentAt <= r.seenAt && r.seenAt <= r.startedAt && r.startedAt <= r.gotAt && r.gotAt <= r.shownAt && r.shownAt <= Date.now() + 5000); assert.equal(r.problem, ""); assert.equal(r.failing, false);
+  for (const bad of ["x", [null, 5, "a", {}, { campaignId: 5 }, { campaignId: "gone", videoId: a }], { a: 1 }]) await sync({ ads: bad }, k);
+  // another tablet cannot change it, and the shared report does not show it
+  await sync({ ads: [{ ...ad, gotAt: got + 9 }] }); assert.equal((await one(a)).gotAt, got); assert.ok(!JSON.stringify(await ok("GET", `report/${T}`, undefined, { jar: false })).includes("sentAt"));
+  // a new ad has its own start, the others keep theirs
+  const first = (await one(a)).sentAt; await ok("PATCH", `campaigns/${T}`, { videoUrls: [...c.videoUrls, "https://x.in/c.mp4"] }); r = await one(id32("https://x.in/c.mp4")); assert.ok(r.sentAt > first && !r.seenAt); assert.equal((await one(a)).sentAt, first);
+  await ok("PATCH", `campaigns/${T}`, { name: "Other" }); assert.equal((await one(a)).shownAt, shown);
+  // paused: kept as history for the campaign. Started again: counted afresh.
+  await ok("PATCH", `campaigns/${T}`, { isActive: false }); assert.equal((await at("tablet", "time-1")).length, 0); rows = await at("campaign", T); assert.equal(rows.length, 3); assert.ok(rows.every((x) => x.gone)); assert.equal(rows.find((x) => x.videoId === a).shownAt, shown);
+  await ok("PATCH", `campaigns/${T}`, { isActive: true }); r = await one(a); assert.ok(r.sentAt > first && !r.seenAt && !r.gotAt && !r.shownAt && !r.bytes);
+  // another area, and back
+  await ok("POST", "tablets/time-1/areas", { areaIds: [] }); assert.equal((await at("tablet", "time-1")).length, 0); await ok("POST", "tablets/time-1/areas", { areaIds: ["a-2"] }); assert.equal((await at("tablet", "time-1")).length, 3);
+  // ads that were there before the app kept times
+  await sync({}, k); await tell([{ ...ad, startedAt: 0, gotAt: 0, before: true }]); assert.equal((await one(a)).known, false);
+  await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 3 ? sync({}, k) : ok("PATCH", `campaigns/${T}`, { isActive: i % 2 === 0 })))); await ok("PATCH", `campaigns/${T}`, { isActive: true }); assert.equal((await at("tablet", "time-1")).length, 3);
+  await refused(404, "GET", "arrivals/x?id=1"); await refused(401, "GET", "arrivals/tablet?id=time-1", undefined, { jar: false, headers: { "X-Tablet-Key": k } });
+  await ok("DELETE", `campaigns/${T}`); assert.equal((await at("tablet", "time-1")).length, 0); await ok("DELETE", "tablets/time-1");
 });
 await test("twenty tablets reporting at once lose nothing", async () => {
   const rs = await Promise.all(Array.from({ length: 20 }, (_, i) => sync({ batchId: `p${i}`, plays: [{ campaignId: c1.id, videoId: list.playlist[0].videos[i % 2].id, at: Date.now(), count: 5 }] }))); assert.equal(rs.reduce((n, r) => n + r.counted, 0), 100);

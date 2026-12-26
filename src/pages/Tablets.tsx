@@ -1,3 +1,4 @@
+import { TabletArrivals } from "../components/Arrivals";
 import { BatteryCharging, BatteryLow, BatteryMedium, Copy, Download, KeyRound, List, Map as MapIcon, MapPin, Plus, ShieldCheck, ShieldOff, TabletSmartphone, Trash2 } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { Link } from "react-router-dom";
@@ -91,6 +92,7 @@ function TabletSheet({ t, now, newest, onClose, onAreas, actions }: { onAreas():
       {wrong && <p className="fix">{t.lat !== null && <b>{wrong.short}. </b>}{wrong.fix}</p>}</section>
     {t.lat !== null && t.lng !== null && <Suspense fallback={<div className="map small" />}><TabletMap small tablets={[t]} now={now} /></Suspense>}
     <section><h3>Playback</h3><dl className="facts" style={{ marginTop: 8 }}><dt>Activity</dt><dd><Activity t={t} /></dd><dt>Plays today</dt><dd>{fmt(playsToday(t))}</dd><dt>Last played</dt><dd>{lastPlayed(t)}</dd><dt>Role</dt><dd>{isAdminTablet(t) ? "Admin" : "User"}</dd></dl></section>
+    <TabletArrivals t={t} />
     <section><div className="head-row"><h3>Areas</h3><button className="link" onClick={onAreas}>{mine.length ? "Change" : "Choose an area"}</button></div>{mine.length ? <ul className="rows" style={{ marginTop: 8 }}>{mine.map((a) => <li key={a.id}><Link to={`/areas?open=${encodeURIComponent(a.id)}`}>{a.name}</Link></li>)}</ul> : <p className="muted">Not in an area, so it only gets campaigns set to all tablets.</p>}</section>
     <section><h3>Campaigns it should be playing</h3>{showing.length ? <ul className="rows" style={{ marginTop: 8 }}>{showing.map((c) => <li key={c.id}><Link to={`/campaigns/${encodeURIComponent(c.id)}`}>{c.name}</Link><span className="muted">{coversAll(c) ? "All tablets" : "By area"}</span></li>)}</ul> : <p className="muted">No running campaign covers this tablet.</p>}</section>
   </div></Dialog>;

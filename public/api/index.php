@@ -249,10 +249,12 @@ function videoId(string $url): string {
     return sprintf('v%08x', $h);
 }
 function scanUrl(string $id): string { return rtrim(config()['url'], '/') . '/q/' . rawurlencode($id); }
+/** Campaigns that play right now, in order. */
+function running(): array { return q('SELECT * FROM campaigns WHERE is_active = 1 AND (end_date = 0 OR end_date > ?) AND (target_views = 0 OR target_views >= ? OR total_views < target_views) ORDER BY start_date, id', [now(), NO_TARGET])->fetchAll(); }
 /** What this tablet should play right now, in order. Anything not in here must be deleted from the tablet. */
 function playlist(string $tablet): array {
     $mine = array_column(q('SELECT area_id FROM area_tablets WHERE tablet_id = ?', [$tablet])->fetchAll(), 'area_id'); $list = [];
-    foreach (q('SELECT * FROM campaigns WHERE is_active = 1 AND (end_date = 0 OR end_date > ?) AND (target_views = 0 OR target_views >= ? OR total_views < target_views) ORDER BY start_date, id', [now(), NO_TARGET]) as $r) {
+    foreach (running() as $r) {
         $c = campaignOut($r);
         if ($c['areaIds'] !== ['all'] && !array_intersect($c['areaIds'], $mine)) continue;
         $links = (array) $c['adLinks']; $code = scanUrl($c['id']);
@@ -261,6 +263,60 @@ function playlist(string $tablet): array {
         $list[] = ['campaignId' => $c['id'], 'name' => $c['name'], 'endsAt' => $c['endDate'], 'scanUrl' => in_array(null, array_column($videos, 'scanUrl'), true) ? null : $code, 'videos' => $videos];
     }
     return $list;
+}
+
+/* ---- when each ad reached each tablet ---- */
+/**
+ * Notes the moment an ad was first meant for a tablet, whatever the cause: a new campaign or ad, another area, a restart after a pause.
+ * An ad that no longer belongs there is marked, and starts afresh when it comes back. Without a tablet it looks at all connected ones.
+ */
+function assignAds(?string $tablet = null): void {
+    // The first time ever, ads are already playing. When those were added for each tablet is not known.
+    $new = one("SELECT value FROM settings WHERE name = 'ad_times'") === null; if ($new) $tablet = null;
+    $and = $tablet === null ? '' : ' AND tablet_id = ?'; $args = $tablet === null ? [] : [$tablet]; $areas = $want = $have = [];
+    foreach (q("SELECT area_id, tablet_id FROM area_tablets WHERE 1 = 1$and", $args) as $r) $areas[$r['tablet_id']][] = $r['area_id'];
+    $ads = array_map(fn($r) => [$r['id'], json_decode($r['area_ids'], true) ?: ['all'], array_map(videoId(...), json_decode($r['video_urls'], true) ?: [])], running());
+    foreach ($tablet === null ? array_column(q('SELECT id FROM tablets WHERE key_hash IS NOT NULL')->fetchAll(), 'id') : [$tablet] as $t)
+        foreach ($ads as [$c, $in, $videos]) if ($in === ['all'] || array_intersect($in, $areas[$t] ?? [])) foreach ($videos as $v) $want["$t/$c/$v"] = [$t, $c, $v];
+    foreach (q("SELECT tablet_id, campaign_id, video_id, gone FROM ad_times WHERE 1 = 1$and", $args) as $r) $have["{$r['tablet_id']}/{$r['campaign_id']}/{$r['video_id']}"] = [$r['tablet_id'], $r['campaign_id'], $r['video_id'], (int) $r['gone']];
+    $add = array_filter($want, fn($k) => !isset($have[$k]) || $have[$k][3], ARRAY_FILTER_USE_KEY); $end = array_filter($have, fn($r, $k) => !$r[3] && !isset($want[$k]), ARRAY_FILTER_USE_BOTH);
+    if (!$add && !$end && !$new) return;
+    ksort($add); ksort($end); $at = $new ? 0 : now(); // always the same order, so two requests do not block each other
+    atomic(function () use ($add, $end, $at, $new) {
+        foreach (array_chunk($add, 300) as $rows) {
+            q('DELETE FROM ad_times WHERE gone = 1 AND (tablet_id, campaign_id, video_id) IN (' . implode(', ', array_fill(0, count($rows), '(?, ?, ?)')) . ')', array_merge(...$rows));
+            q('INSERT IGNORE INTO ad_times (tablet_id, campaign_id, video_id, sent_at) VALUES ' . implode(', ', array_fill(0, count($rows), '(?, ?, ?, ?)')), array_merge(...array_map(fn($r) => [...$r, $at], $rows)));
+        }
+        foreach (array_chunk($end, 300) as $rows) q('UPDATE ad_times SET gone = 1 WHERE (tablet_id, campaign_id, video_id) IN (' . implode(', ', array_fill(0, count($rows), '(?, ?, ?)')) . ')', array_merge(...array_map(fn($r) => [$r[0], $r[1], $r[2]], $rows)));
+        if ($new) q("INSERT IGNORE INTO settings (name, value) VALUES ('ad_times', '1')");
+    });
+}
+/** Times are never the reason that a save or a sync fails. */
+function safely(callable $f): void { try { $f(); } catch (Throwable $e) { error_log('Qwick Ads times: ' . $e->getMessage()); } }
+/** What the app says about each ad: when its download was complete, when it was first on the screen, and what went wrong. */
+function saveAdTimes(array $tablet, array $b): void {
+    $ads = is_array($b['ads'] ?? null) ? array_slice($b['ads'], 0, 500) : []; if (!$ads) return;
+    $net = is_string($b['status']['network'] ?? null) ? text($b['status']['network'], 20) : ''; $now = now(); $have = [];
+    foreach (q('SELECT * FROM ad_times WHERE tablet_id = ? AND gone = 0 AND sent_at > 0', [$tablet['id']]) as $r) $have["{$r['campaign_id']}/{$r['video_id']}"] = $r;
+    foreach ($ads as $a) {
+        if (!is_array($a) || !is_string($a['campaignId'] ?? null) || !is_string($a['videoId'] ?? null) || !($r = $have["{$a['campaignId']}/{$a['videoId']}"] ?? null)) continue;
+        // Each step is at or after the one before it, whatever the tablet's clock says.
+        $from = max((int) $r['sent_at'], (int) $r['seen_at']); $t = [];
+        foreach (['startedAt', 'gotAt', 'shownAt'] as $k) { $x = whole($a[$k] ?? null, 1, 9999999999999); $t[$k] = $x === null ? 0 : ($from = min($now, max($from, $x))); }
+        $problem = in_array($a['problem'] ?? '', ['OFFLINE', 'NOT_VIDEO', 'NO_SPACE', 'HTTP', 'PLAY'], true) ? $a['problem'] : '';
+        q('UPDATE ad_times SET started_at = ?, got_at = ?, shown_at = ?, bytes = ?, tries = ?, problem = ?, failing = ?, busy = ?, known = ?, network = ? WHERE tablet_id = ? AND campaign_id = ? AND video_id = ?', [
+            $t['startedAt'], $t['gotAt'], $t['shownAt'], whole($a['bytes'] ?? null, 0, 100000000000) ?? 0, whole($a['tries'] ?? null, 0, 1000000) ?? 0, $problem, ($a['failing'] ?? null) === true && $problem !== '' ? 1 : 0, ($a['busy'] ?? null) === true ? 1 : 0, ($a['before'] ?? null) === true ? 0 : 1,
+            (int) $r['got_at'] > 0 ? $r['network'] : $net, $r['tablet_id'], $r['campaign_id'], $r['video_id']]);
+    }
+}
+/** The tablet has just been given its list. $tablet still holds when it was last heard from before that. */
+function adsSeen(array $tablet): void {
+    if (one('SELECT 1 FROM ad_times WHERE tablet_id = ? AND gone = 0 AND seen_at = 0 AND sent_at > 0 LIMIT 1', [$tablet['id']])) q('UPDATE ad_times SET seen_at = ?, last_at = ? WHERE tablet_id = ? AND gone = 0 AND seen_at = 0 AND sent_at > 0', [now(), (int) $tablet['last_seen_at'], $tablet['id']]);
+}
+function adTimes(string $by, string $id): array {
+    return ['now' => now(), 'rows' => array_map(fn($r) => ['tabletId' => $r['tablet_id'], 'campaignId' => $r['campaign_id'], 'videoId' => $r['video_id'], 'gone' => (bool) $r['gone'], 'sentAt' => (int) $r['sent_at'], 'lastAt' => (int) $r['last_at'], 'seenAt' => (int) $r['seen_at'],
+        'startedAt' => (int) $r['started_at'], 'gotAt' => (int) $r['got_at'], 'shownAt' => (int) $r['shown_at'], 'bytes' => (int) $r['bytes'], 'tries' => (int) $r['tries'], 'network' => $r['network'], 'problem' => $r['problem'], 'failing' => (bool) $r['failing'], 'busy' => (bool) $r['busy'], 'known' => (bool) $r['known']],
+        q('SELECT * FROM ad_times WHERE ' . ($by === 'tablet' ? 'tablet_id = ? AND gone = 0' : 'campaign_id = ?') . ' ORDER BY sent_at DESC, tablet_id, campaign_id, video_id LIMIT 5000', [$id])->fetchAll())];
 }
 function tabletFromKey(): array {
     $k = $_SERVER['HTTP_X_TABLET_KEY'] ?? '';
@@ -433,6 +489,7 @@ function route(string $m, string $path): mixed {
         /* the panel */
         case 'GET data': admin(); return everything(isset($_GET['recent']) ? 2 : HISTORY_DAYS); // after a save the panel only needs the latest days
         case 'GET tablets': admin(); return tablets();
+        case 'GET arrivals/*': admin(); if (!in_array($id, ['tablet', 'campaign'], true)) fail(404, 'There is nothing at this address.'); return adTimes($id, text($_GET['id'] ?? '', 64));
         case 'POST settings':
             admin(); $k = text(body()['mapsKey'] ?? '', 200);
             if ($k !== '' && !preg_match('/^[A-Za-z0-9_-]{30,80}$/', $k)) fail(422, 'This does not look like a Google Maps key. It is about 39 letters and numbers and starts with AIza.');
@@ -486,12 +543,14 @@ function route(string $m, string $path): mixed {
                 $key = bin2hex(random_bytes(32));
                 q('UPDATE tablets SET key_hash = ?, pair_hash = NULL, pair_expires = 0 WHERE id = ?', [hash('sha256', $key), $row['id']]);
                 update('tablets', statusCols(body()['status'] ?? null) + ['pin' => ''], $row['id']); // a new connection has its own PIN
+                safely(function () use ($row) { q('DELETE FROM ad_times WHERE tablet_id = ? AND gone = 0', [$row['id']]); assignAds($row['id']); }); // the wait starts when the tablet is connected
                 return ['tabletId' => $row['id'], 'key' => $key];
             }
             if ($id === 'sync') {
                 $t = tabletFromKey();
                 $added = atomic(function () use ($t) { $n = addPlays($t['id'], body()); update('tablets', statusCols(body()['status'] ?? null), $t['id']); return $n; });
-                tidy(); $list = playlist($t['id']); $v = substr(sha1(json_encode($list)), 0, 16); $many = (int) one('SELECT COUNT(*) AS n FROM tablets')['n'];
+                safely(fn() => saveAdTimes($t, body()));
+                tidy(); $list = playlist($t['id']); safely(function () use ($t) { assignAds($t['id']); adsSeen($t); }); $v = substr(sha1(json_encode($list)), 0, 16); $many = (int) one('SELECT COUNT(*) AS n FROM tablets')['n'];
                 return ['now' => now(), 'counted' => $added, 'version' => $v, 'playlist' => (body()['version'] ?? '') === $v ? null : $list, 'nextSyncSeconds' => $many <= 200 ? 120 : 300,
                     'playsSeconds' => $many <= 50 ? 20 : ($many <= 200 ? 45 : 120)]; // a large fleet calls less often, so the server stays quick
             }
@@ -523,7 +582,7 @@ try {
         http_response_code($page ? 200 : 404); header('Content-Type: text/html; charset=utf-8'); readfile(dirname(__DIR__) . '/index.html'); exit; // the panel shows "no longer in use"
     }
     $r = route($_SERVER['REQUEST_METHOD'], preg_replace('#^/api#', '', $path));
-    if ($_SERVER['REQUEST_METHOD'] !== 'GET' && preg_match('#^/api/(campaigns|areas|tablets)(/|$)#', $path)) pulse(); // after the change is stored, never before
+    if ($_SERVER['REQUEST_METHOD'] !== 'GET' && preg_match('#^/api/(campaigns|areas|tablets)(/|$)#', $path)) { safely(fn() => assignAds()); pulse(); } // after the change is stored, never before
     // A save from the panel brings the new data back with it, so every page can show it without asking again.
     if (isset($_GET['fresh']) && $_SERVER['REQUEST_METHOD'] !== 'GET' && currentAdmin()) $r = ['value' => $r, 'data' => everything(2)];
     send(200, $r);

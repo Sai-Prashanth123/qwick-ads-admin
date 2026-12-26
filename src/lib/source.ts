@@ -1,3 +1,4 @@
+import { demoArrivals, type Arrivals } from "./arrivals";
 import { demoBeat, demoData } from "./demo";
 import { clientDevice, dateKey, DAY, linkError, readArea, readCampaign, readTablet, reach, type AppData, type Area, type Campaign, type AdScans, type ClientDevice, type Code, type NewCode, type ScanEvent } from "./domain";
 import { blankDay, readDay, type Day } from "./stats";
@@ -14,6 +15,8 @@ export interface Source {
   kind: "demo" | "live";
   load(): Promise<AppData>;
   report(id: string): Promise<Report | null>;
+  /** When each ad reached a tablet and first played there: for one tablet, or for one campaign. */
+  arrivals(by: "tablet" | "campaign", id: string): Promise<Arrivals>;
   /** Counts one scan of a QR code and returns what to open. Null when there is nowhere to send people. */
   scan(id: string, ad?: string): Promise<Scanned | null>;
   saveMapsKey(key: string): Promise<void>;
@@ -72,6 +75,10 @@ function demoSource(): Source {
       if (!campaign) return null;
       const ids = reach(campaign.areaIds, d);
       return { campaign, areas: d.areas, devices: d.tablets.filter((t) => ids.includes(t.id)).map(clientDevice), days: d.days.filter((x) => x.campaignId === id), adScans: d.adScans[id] ?? {}, mapsKey: d.mapsKey, example: true };
+    },
+    arrivals: async (by, id) => {
+      const d = read(), all = demoArrivals(d.campaigns.filter((c) => by === "tablet" || c.id === id), d.tablets.filter((t) => by === "campaign" || t.id === id), (c, t) => reach(c.areaIds, d).includes(t.id));
+      return { ...all, rows: all.rows.filter((r) => by === "campaign" || !r.gone) };
     },
     saveMapsKey: (key) => edit((d) => { d.mapsKey = key; }),
     scan: async (id, ad = "") => {
@@ -174,6 +181,7 @@ function liveSource(): Source {
         return { campaign: readCampaign(id(r.campaign), r.campaign), areas: r.areas.map((a) => readArea(id(a), a)), devices: asTablets(r.devices).map(clientDevice), days: asDays(r.days), adScans: r.adScans ?? {}, mapsKey: r.mapsKey ?? "" };
       } catch (e) { if ((e as { status?: number }).status === 404) return demoLink(key) ? demoSource().report(key) : null; throw e; }
     },
+    arrivals: (by, key) => call("GET", `arrivals/${by}?id=${at(key)}`),
     saveMapsKey: (key) => save("POST", "settings", { mapsKey: key }),
     scan: async (key, ad = "") => { const s = await call<Scanned | { url: null }>("POST", `scan/${at(key)}${ad && `?a=${at(ad)}`}`); return s.url !== null ? s : demoLink(key) ? demoSource().scan(key, ad) : null; },
     addCode: (c) => save<string>("POST", "codes", c),
